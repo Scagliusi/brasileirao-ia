@@ -30,7 +30,7 @@ class AppTests(TestCase):
         with patch('src.data.persistencia.listar_execucoes',return_value=hist), patch('src.data.persistencia.ler_resultados',return_value=(2,tabelas)):
             app=AppTest.from_file(str(APP),default_timeout=20).run()
             self.assertFalse(app.exception)
-            self.assertEqual(len(app.tabs),6)
+            self.assertEqual(len(app.tabs),5)
             self.assertEqual(app.metric[0].value,'2')
             next(s for s in app.selectbox if s.label=='Escolha seu time').select('B')
             app.run()
@@ -61,3 +61,31 @@ class AppTests(TestCase):
             app=AppTest.from_file(str(APP),default_timeout=30).run()
             self.assertFalse(app.exception)
             self.assertTrue(app.error)
+
+
+class JogosDaTemporadaTests(TestCase):
+    def setUp(self):
+        import streamlit as st
+        st.cache_data.clear()
+        st.cache_resource.clear()
+
+    def test_reais_e_previsoes_separados(self):
+        import tempfile
+        import joblib
+        hist, tabelas = fixture()
+        reais = pd.DataFrame({'ano_campeonato': [2025, 2026], 'data': pd.to_datetime(['2025-05-01', '2026-09-01']),
+                              'rodada': [1, 1], 'time_mandante': ['A', 'A'], 'time_visitante': ['B', 'B'],
+                              'gols_mandante': [2, 1], 'gols_visitante': [0, 1]})
+        with tempfile.TemporaryDirectory() as pasta:
+            joblib.dump({'df_completo': reais}, Path(pasta) / 'dados.joblib')
+            with patch('src.data.persistencia.listar_execucoes', return_value=hist), \
+                 patch('src.data.persistencia.ler_resultados', return_value=(2, tabelas)), \
+                 patch('src.config.ARTEFATOS', Path(pasta)):
+                app = AppTest.from_file(str(APP), default_timeout=20).run()
+                metricas = {m.label: m.value for m in app.metric}
+                self.assertEqual((metricas['Situação'], metricas['Jogos reais'], metricas['Previsões da IA']),
+                                 ('Em andamento', '1', '1'))
+                next(s for s in app.selectbox if s.label == 'Temporada').select(2025).run()
+                metricas = {m.label: m.value for m in app.metric}
+                self.assertEqual(metricas['Situação'], 'Finalizada')
+                self.assertFalse(app.exception)

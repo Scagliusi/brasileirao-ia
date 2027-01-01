@@ -33,20 +33,26 @@ Publicar a mesma execução duas vezes devolve o mesmo ID, sem duplicar linhas. 
 
 ## Painel
 
+- **Classificação:** a tabela real de hoje.
+- **Previsão do modelo:** a tabela final prevista, chances de título, G4, G6 e Z4 e a chance de cada time em cada posição.
+- **Jogos da temporada:** escolha o ano e veja juntos os jogos que já aconteceram (✅ Real) e as previsões para os que faltam (🤖 Previsão IA, com fundo azul). Temporadas antigas aparecem como finalizadas, só com resultados reais.
+- **Converse com a IA:** barra fixa no rodapé; a última resposta aparece logo abaixo dos destaques.
+- **Fim da página:** atualizar dados históricos e gerar nova previsão, separados e com confirmação.
+
 - Só lê o banco. Abrir o painel não roda treino nem simulação.
 - Probabilidades ficam de 0 a 100. Odd justa é `1 / p`, sem margem de casa de aposta.
 - As previsões dos jogos usam o estado real de hoje, sem atualizar os times entre esses jogos.
 - A "projeção com posições distintas" escolhe uma posição para cada time maximizando a soma das chances. Não é a chance da tabela inteira acontecer.
 
-## Agente de IA (aba Pergunte à IA)
+## Agente de IA (Converse com a IA)
 
 - Usa o Claude com ferramentas que leem a execução escolhida: tabela, resumo de um time, análise de um confronto, próximos jogos, ranking de chances e chance numa posição (`src/agente/`).
 - Reconhece os times pelo nome, sem acento, sem o "EC"/"FC" e por apelido (Timão, Verdão, Galo, Fogão...). A lista de apelidos fica em `src/agente/dados.py`.
 - A análise de confronto junta as chances do jogo, posição, pontos, Elo, forma recente (últimos 5 jogos) e o que cada time disputa, e gera insights só a partir desses números.
 - Elo, médias e forma vêm de `artifacts/dados.joblib`, o arquivo que o próprio pipeline salva. Se ele não existir ou for de outra temporada, a resposta sai sem esses dados.
 - Os gráficos da resposta (`src/agente/graficos.py`) são desenhados pelo painel a partir das mesmas consultas que o agente fez, então batem com o texto.
-- Se você pedir para atualizar os dados, a ferramenta `pedir_atualizacao` só mostra um botão de confirmação no topo do painel. O pipeline roda apenas depois do clique em **Atualizar agora**.
-- A atualização chama `python pipeline.py completo` num processo separado (`src/agente/atualizacao.py`), o mesmo comando do `atualizar_resultados.cmd`, e mostra a saída na tela. Antes, confere se o `.env` tem `FOOTBALL_DATA_KEY` e `DATABASE_URL`.
+- Se você pedir para atualizar os dados ou gerar uma previsão nova, a ferramenta `pedir_atualizacao` só abre a confirmação no fim da página. O pipeline roda apenas depois do clique em **Confirmar e rodar**.
+- As ações chamam as etapas do `pipeline.py` num processo separado (`src/agente/atualizacao.py`): dados históricos = `atualizar`; previsão = `treinar`, `simular` e `salvar`. A saída aparece na tela. Antes, confere se o `.env` tem `FOOTBALL_DATA_KEY` e `DATABASE_URL`.
 - Precisa de `ANTHROPIC_API_KEY` no `.env`. Sem ela, a aba responde perguntas comuns num modo simples, sem IA.
 - O modelo padrão é `claude-opus-5-6`. Dá para trocar com `BRASILEIRAO_IA_MODELO`. Cada pergunta gasta tokens da conta na Anthropic.
 
