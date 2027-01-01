@@ -48,7 +48,7 @@ class AppTests(TestCase):
             app.chat_input[0].set_value('quem ganha B x A?').run()
             self.assertFalse(app.exception)
             textos=' '.join(m.value for m in app.markdown)
-            self.assertIn('Vitória do B: 30.0%',textos)
+            self.assertIn('Vitória do B: 30,0%',textos)
 
     def test_sem_publicacao(self):
         with patch('src.data.persistencia.listar_execucoes',return_value=pd.DataFrame()):
