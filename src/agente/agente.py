@@ -9,20 +9,24 @@ import json
 import os
 from dataclasses import dataclass, field
 
-from src.agente.dados import DadosBrasileirao, normalizar
+from src.agente.dados import DadosBrasileirao, normalizar, pct
 
 MODELO = os.getenv('BRASILEIRAO_IA_MODELO', 'claude-opus-5-6')
 
-SISTEMA = """Você é o assistente do painel Brasileirão IA, um projeto de previsão do Campeonato Brasileiro.
-Responda em português do Brasil, de forma curta e direta (até 6 linhas ou uma lista curta).
+SISTEMA = """Você é o analista do painel Brasileirão IA, um projeto de previsão do Campeonato Brasileiro.
+Responda em português do Brasil.
 
 Como trabalhar:
-- Use sempre as ferramentas para buscar números. Nunca invente placares, pontos ou probabilidades.
-- As probabilidades vêm de uma regressão logística e de uma simulação Monte Carlo publicadas pelo pipeline do projeto. Diga "segundo o modelo" quando citar chances.
-- Probabilidades estão em porcentagem (0 a 100). G4 e G6 são posições na tabela, não garantia de vaga em torneio.
-- Se o usuário citar um time com apelido ou sem acento, tente o nome mais provável; se a ferramenta não achar, diga quais times existem.
-- Se um confronto não estiver entre os jogos restantes, explique que ele pode já ter acontecido.
-- Você não faz apostas nem recomenda apostar. Odds justas são só 1/probabilidade, sem margem.
+- Descubra quais times o usuário citou (pode ser apelido, sem acento ou com erro de digitação) e busque os números com as ferramentas. Nunca invente placares, pontos, Elo ou probabilidades.
+- Pergunta sobre um jogo ou dois times: use analisar_confronto. Sobre um time só: resumo_do_time. Sobre o campeonato: ver_tabela ou ranking_de_chances.
+- As probabilidades vêm da regressão logística e do Monte Carlo publicados pelo pipeline do projeto. Diga "segundo o modelo" ao citar chances. Estão em porcentagem (0 a 100).
+- Se um time não estiver no campeonato desta execução, ou o jogo não estiver entre os restantes, diga isso claramente e mostre o que dá para analisar.
+
+Formato da resposta (o painel desenha os gráficos sozinho, logo abaixo do seu texto):
+- Primeira linha: a resposta direta, com o número principal em negrito. Ex.: "Segundo o modelo, o empate tem **27,4%** de chance."
+- Depois, de 2 a 4 tópicos curtos de insight: quem é favorito, posição e pontos, Elo, forma recente (V/E/D) e o que cada time disputa (título, G4, Z4). Use só números que as ferramentas devolveram.
+- Use vírgula como separador decimal. Sem tabelas em markdown.
+- G4 e G6 são posições na tabela, não garantia de vaga. Você não faz nem recomenda apostas.
 - Se o usuário pedir para atualizar os dados, use pedir_atualizacao e diga que ele precisa clicar em "Atualizar agora" no topo da tela. Se faltar algo, explique o que falta.
 - Se a pergunta não for sobre o campeonato, diga em uma linha que você só responde sobre o Brasileirão deste painel."""
 
@@ -90,12 +94,12 @@ def criar_ferramentas(dados: DadosBrasileirao, passos: list[Passo]):
 
     @beta_tool
     def resumo_do_time(time: str) -> str:
-        """Posição atual, pontos e chances simuladas de título, G4, G6 e Z4 de um time.
+        """Posição, pontos, chances simuladas (título, G4, G6, Z4), Elo, médias recentes e forma (últimos 5 jogos) de um time.
 
         Args:
             time: Nome do time, pode ser parcial ou sem acento (ex.: "sao paulo").
         """
-        return registrar('resumo_do_time', {'time': time}, lambda: dados.resumo_time(time))
+        return registrar('resumo_do_time', {'time': time}, lambda: dados.perfil_time(time))
 
     @beta_tool
     def prever_jogo(time_a: str, time_b: str) -> str:
@@ -107,6 +111,18 @@ def criar_ferramentas(dados: DadosBrasileirao, passos: list[Passo]):
         """
         return registrar('prever_jogo', {'time_a': time_a, 'time_b': time_b},
                          lambda: dados.prever_jogo(time_a, time_b))
+
+    @beta_tool
+    def analisar_confronto(time_a: str, time_b: str) -> str:
+        """Análise completa de um jogo entre dois times: chances de vitória, empate e derrota,
+        posição, pontos, Elo, forma recente e chances de título/G4/Z4 de cada um, mais insights prontos.
+
+        Args:
+            time_a: Primeiro time citado (nome, parte do nome ou apelido).
+            time_b: Segundo time citado.
+        """
+        return registrar('analisar_confronto', {'time_a': time_a, 'time_b': time_b},
+                         lambda: dados.analisar_confronto(time_a, time_b))
 
     @beta_tool
     def proximos_jogos(time: str, limite: int = 5) -> str:
@@ -154,7 +170,7 @@ def criar_ferramentas(dados: DadosBrasileirao, passos: list[Passo]):
         return registrar('pedir_atualizacao', {'temporada': temporada},
                          lambda: pedido_de_atualizacao(dados, temporada or None))
 
-    return [ver_contexto, ver_tabela, resumo_do_time, prever_jogo,
+    return [ver_contexto, ver_tabela, resumo_do_time, analisar_confronto, prever_jogo,
             proximos_jogos, ranking_de_chances, chance_em_posicao, pedir_atualizacao]
 
 
@@ -215,15 +231,14 @@ def _aviso(motivo: str, pergunta: str, dados: DadosBrasileirao) -> RespostaAgent
 # ---------------- modo simples (sem IA) ----------------
 
 AJUDA = ('Posso responder perguntas como:\n'
-         '- "quem ganha Flamengo x Palmeiras?"\n'
+         '- "quais as chances do Corinthians empatar contra o Palmeiras?"\n'
          '- "como está a tabela?"\n'
          '- "chances do Corinthians"\n'
          '- "quem vai cair?" ou "quem tem mais chance de título?"\n'
          '- "atualiza os dados" (pede confirmação antes de rodar)')
 
 
-def _pct(v):
-    return f'{v:.1f}%' if v is not None else 'sem dado'
+_pct = pct
 
 
 def _texto_jogo(j: dict) -> str:
@@ -234,6 +249,18 @@ def _texto_jogo(j: dict) -> str:
             f"- Vitória do {j['mandante']}: {_pct(j['vitoria_mandante_pct'])}\n"
             f"- Empate: {_pct(j['empate_pct'])}\n"
             f"- Vitória do {j['visitante']}: {_pct(j['vitoria_visitante_pct'])}")
+
+
+def _texto_time(r: dict) -> str:
+    linhas = [f"**{r['time']}** está em {r['posicao_atual']}º com {r['pontos']} pontos.",
+              f"- Título {_pct(r['chance_titulo_pct'])} · G4 {_pct(r['chance_g4_pct'])} · "
+              f"G6 {_pct(r['chance_g6_pct'])} · Z4 {_pct(r['chance_z4_pct'])}",
+              f"- Posição média simulada: {str(r['posicao_media_simulada']).replace('.', ',')}"]
+    if r.get('elo'):
+        linhas.append(f"- Elo: {r['elo']:.0f}")
+    if r.get('forma_recente'):
+        linhas.append(f"- Forma recente: {r['forma_recente']}")
+    return '\n'.join(linhas)
 
 
 def responder_offline(pergunta: str, dados: DadosBrasileirao) -> RespostaAgente:
@@ -257,20 +284,30 @@ def responder_offline(pergunta: str, dados: DadosBrasileirao) -> RespostaAgente:
         return RespostaAgente(f"Posso atualizar a temporada {pedido['temporada']}. Confirme no botão "
                               '**Atualizar agora**, no topo da tela. Leva alguns minutos.',
                               passos, via_ia=False, pede_atualizacao=pedido['temporada'])
+    fora = dados.citados_fora(pergunta)
+    aviso_fora = (f"_{', '.join(f.title() for f in fora)} não está no campeonato desta execução._\n\n" if fora else '')
     if len(times) >= 2:
-        passos.append(Passo('prever_jogo', {'time_a': times[0], 'time_b': times[1]}))
-        resposta = _texto_jogo(dados.prever_jogo(times[0], times[1]))
+        passos.append(Passo('analisar_confronto', {'time_a': times[0], 'time_b': times[1]}))
+        analise = dados.analisar_confronto(times[0], times[1])
+        jogo = analise['jogo']
+        if jogo['encontrado'] and 'empat' in texto:
+            abertura = f"Segundo o modelo, o empate tem **{_pct(jogo['empate_pct'])}** de chance."
+        elif jogo['encontrado']:
+            abertura = _texto_jogo(jogo)
+        else:
+            abertura = f"**{jogo['time_a']} x {jogo['time_b']}**: {jogo['motivo']}"
+        resposta = abertura + '\n\n' + '\n'.join(f'- {i}' for i in analise['insights'])
+    elif len(times) == 1 and fora:
+        resposta = (f'Só encontrei o {times[0]} nesta execução, então não há previsão desse jogo.\n\n'
+                    + _texto_time(dados.perfil_time(times[0])))
+        passos.append(Passo('resumo_do_time', {'time': times[0]}))
     elif len(times) == 1 and any(p in texto for p in ('jogo', 'proxim', 'enfrenta', 'agenda')):
         passos.append(Passo('proximos_jogos', {'time': times[0], 'limite': 3}))
         jogos = dados.jogos_do_time(times[0], 3)
         resposta = '\n\n'.join(_texto_jogo(j) for j in jogos) or f'{times[0]} não tem jogos restantes.'
     elif len(times) == 1:
         passos.append(Passo('resumo_do_time', {'time': times[0]}))
-        r = dados.resumo_time(times[0])
-        resposta = (f"**{r['time']}** está em {r['posicao_atual']}º com {r['pontos']} pontos.\n"
-                    f"- Título: {_pct(r['chance_titulo_pct'])}\n- G4: {_pct(r['chance_g4_pct'])}\n"
-                    f"- G6: {_pct(r['chance_g6_pct'])}\n- Z4: {_pct(r['chance_z4_pct'])}\n"
-                    f"- Posição média simulada: {r['posicao_media_simulada']}")
+        resposta = _texto_time(dados.perfil_time(times[0]))
     elif any(p in texto for p in ('rebaix', 'z4', 'cair', 'caem', 'degola')):
         resposta = ranking('z4', 'Maiores chances de Z4')
     elif any(p in texto for p in ('g4', 'libertadores')):
@@ -284,6 +321,9 @@ def responder_offline(pergunta: str, dados: DadosBrasileirao) -> RespostaAgente:
         linhas = [f"{t['posicao']}. {t['time']}: {t['pontos']} pts ({t['jogos']} j, saldo {t['saldo_gols']})"
                   for t in dados.tabela(10)]
         resposta = '**Classificação atual (top 10)**\n' + '\n'.join(linhas)
+    elif fora:
+        resposta = f"{', '.join(f.title() for f in fora)} não está no campeonato desta execução."
+        aviso_fora = ''
     else:
         resposta = 'Não entendi a pergunta. ' + AJUDA
-    return RespostaAgente(resposta, passos, via_ia=False)
+    return RespostaAgente(aviso_fora + resposta, passos, via_ia=False)

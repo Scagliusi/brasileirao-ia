@@ -40,7 +40,11 @@ Publicar a mesma execução duas vezes devolve o mesmo ID, sem duplicar linhas. 
 
 ## Agente de IA (aba Pergunte à IA)
 
-- Usa o Claude com ferramentas que leem a execução escolhida: tabela, resumo de um time, previsão de um jogo, próximos jogos, ranking de chances e chance numa posição (`src/agente/`).
+- Usa o Claude com ferramentas que leem a execução escolhida: tabela, resumo de um time, análise de um confronto, próximos jogos, ranking de chances e chance numa posição (`src/agente/`).
+- Reconhece os times pelo nome, sem acento, sem o "EC"/"FC" e por apelido (Timão, Verdão, Galo, Fogão...). A lista de apelidos fica em `src/agente/dados.py`.
+- A análise de confronto junta as chances do jogo, posição, pontos, Elo, forma recente (últimos 5 jogos) e o que cada time disputa, e gera insights só a partir desses números.
+- Elo, médias e forma vêm de `artifacts/dados.joblib`, o arquivo que o próprio pipeline salva. Se ele não existir ou for de outra temporada, a resposta sai sem esses dados.
+- Os gráficos da resposta (`src/agente/graficos.py`) são desenhados pelo painel a partir das mesmas consultas que o agente fez, então batem com o texto.
 - Se você pedir para atualizar os dados, a ferramenta `pedir_atualizacao` só mostra um botão de confirmação no topo do painel. O pipeline roda apenas depois do clique em **Atualizar agora**.
 - A atualização chama `python pipeline.py completo` num processo separado (`src/agente/atualizacao.py`), o mesmo comando do `atualizar_resultados.cmd`, e mostra a saída na tela. Antes, confere se o `.env` tem `FOOTBALL_DATA_KEY` e `DATABASE_URL`.
 - Precisa de `ANTHROPIC_API_KEY` no `.env`. Sem ela, a aba responde perguntas comuns num modo simples, sem IA.

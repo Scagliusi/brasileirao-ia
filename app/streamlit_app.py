@@ -8,7 +8,9 @@ import altair as alt
 import streamlit as st
 from scipy.optimize import linear_sum_assignment
 from src.data.persistencia import listar_execucoes, ler_resultados
-from src.agente.dados import DadosBrasileirao
+from src.agente.dados import DadosBrasileirao, carregar_extras, pct
+from src.agente.graficos import graficos_para
+from src.config import ARTEFATOS
 from src.agente.agente import responder, tem_chave, AJUDA
 from src.agente.atualizacao import rodar_pipeline, verificar_requisitos
 
@@ -154,8 +156,8 @@ favorito=resumo.sort_values('prob_titulo',ascending=False).iloc[0]
 risco=resumo.sort_values('prob_z4',ascending=False).iloc[0]
 e,f,g=st.columns(3)
 destaque(e,'Líder hoje',lider['time'],f"{int(lider['pontos'])} pontos em {int(lider['jogos'])} jogos",VERDE)
-destaque(f,'Favorito ao título',favorito['time'],f"{float(favorito['prob_titulo']):.1f}% de chance",AZUL)
-destaque(g,'Maior risco de Z4',risco['time'],f"{float(risco['prob_z4']):.1f}% de chance",VERMELHO)
+destaque(f,'Favorito ao título',favorito['time'],f"{pct(favorito['prob_titulo'])} de chance",AZUL)
+destaque(g,'Maior risco de Z4',risco['time'],f"{pct(risco['prob_z4'])} de chance",VERMELHO)
 st.write('')
 visao,clubes,distribuicao,confrontos,pergunte,metodo=st.tabs(['Campeonato','Meu time','Posições','Próximos jogos','Pergunte à IA','Como foi calculado'])
 with visao:
@@ -198,7 +200,7 @@ with clubes:
                 f"{int(atual['vitorias'])} vitórias · saldo {int(atual['saldo_gols']):+d}")
     cols=st.columns(4)
     for col,k,t in zip(cols,['prob_titulo','prob_g4','prob_g6','prob_z4'],['Título','G4','G6','Z4']):
-        col.metric(t,f'{float(r[k]):.1f}%')
+        col.metric(t,pct(r[k]))
     st.caption(f"Posição média simulada: {float(r['posicao_media']):.1f}. É uma média, não uma posição garantida.")
     dist=posicoes.loc[posicoes['time'].eq(time)].sort_values('posicao')
     st.altair_chart(alt.Chart(dist.assign(Zona=dist['posicao'].map(lambda p: zona(p) or 'Meio'))).mark_bar(cornerRadiusEnd=3).encode(
@@ -259,6 +261,14 @@ with confrontos:
             'odd_justa_d':st.column_config.NumberColumn('Odd justa E',format='%.2f'),
             'odd_justa_a':st.column_config.NumberColumn('Odd justa V',format='%.2f')})
         baixar(vista,'jogos_'+str(execucao_id))
+@st.cache_resource(ttl=300)
+def extras_pipeline(temporada):
+    """Elo, médias e jogos do último pipeline (artifacts/dados.joblib), se existir e for da mesma temporada."""
+    try:
+        return carregar_extras(ARTEFATOS,temporada)
+    except Exception:
+        return None
+
 def chave_api():
     try:
         return st.secrets.get('ANTHROPIC_API_KEY')
@@ -268,7 +278,8 @@ def chave_api():
 with pergunte:
     st.subheader('Pergunte à IA')
     dados=DadosBrasileirao(real,resumo,posicoes,jogos,
-                           {**meta,'temporada':int(registro['temporada']),'num_simulacoes':int(registro['num_simulacoes'])})
+                           {**meta,'temporada':int(registro['temporada']),'num_simulacoes':int(registro['num_simulacoes'])},
+                           extras=extras_pipeline(int(registro['temporada'])))
     chave=chave_api()
     if tem_chave(chave):
         st.caption('O agente usa o Claude e só consulta os resultados desta execução. Ele não treina nem simula nada.')
@@ -295,6 +306,9 @@ with pergunte:
         for m in conversa:
             with st.chat_message(m['role']):
                 st.markdown(m['content'])
+                if m['role']=='assistant' and m.get('passos'):
+                    for grafico in graficos_para(m['passos'],dados):
+                        st.altair_chart(grafico,width='stretch')
                 if m.get('passos'):
                     with st.expander(('O que o agente consultou' if m.get('via_ia') else 'O que o modo simples consultou')):
                         for nome,args,ok in m['passos']:
@@ -311,7 +325,7 @@ with metodo:
 
 **Odds justas:** 1 dividido pela probabilidade, sem margem.
 
-**Pergunte à IA:** o agente lê só as tabelas desta execução por meio de ferramentas (tabela, resumo do time, jogo, ranking, posição). Ele não altera o modelo, o treino nem os dados.''')
+**Pergunte à IA:** o agente entende a pergunta, acha os times (inclusive por apelido) e consulta só os resultados publicados e o último estado do pipeline (Elo, médias e jogos da temporada). Os gráficos da resposta usam esses mesmos números. Ele não altera o modelo, o treino nem os dados.''')
     st.write('Seed:',meta.get('seed'))
     st.write('Calculado em (UTC):',meta.get('gerado_em'))
     st.caption('A métrica de validação não foi recalculada nesta publicação. Fica vazia em vez de reutilizar um resultado antigo.')

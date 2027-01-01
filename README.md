@@ -9,7 +9,7 @@ Projeto pessoal para prever o Campeonato Brasileiro. Comecei num notebook, trata
 3. **Modelo:** regressão logística que dá a chance de vitória do mandante, empate ou vitória do visitante.
 4. **Monte Carlo:** simulo o resto da temporada 1.000 vezes, jogo a jogo, atualizando tabela, médias e Elo depois de cada placar.
 5. **Painel:** os resultados vão para o PostgreSQL e o Streamlit mostra a tabela, as chances de título, G4, G6 e Z4 e as previsões de cada jogo.
-6. **Pergunte à IA:** uma aba onde dá para perguntar em português ("quem ganha Flamengo x Palmeiras?") e um agente com o Claude consulta os resultados publicados.
+6. **Pergunte à IA:** uma aba onde dá para perguntar em português, do jeito que se fala ("quais as chances do Timão empatar contra o Verdão?"). Um agente com o Claude acha os times, busca os números no banco e responde com insights e gráficos.
 
 ## Como rodar (Windows)
 
