@@ -10,6 +10,7 @@ from scipy.optimize import linear_sum_assignment
 from src.data.persistencia import listar_execucoes, ler_resultados
 from src.agente.dados import DadosBrasileirao
 from src.agente.agente import responder, tem_chave, AJUDA
+from src.agente.atualizacao import rodar_pipeline, verificar_requisitos
 
 st.set_page_config(page_title='Brasileirão IA', page_icon='⚽', layout='wide')
 
@@ -63,6 +64,46 @@ with st.sidebar:
     if st.button('Recarregar resultados', width='stretch'):
         st.cache_data.clear()
     st.caption('Consulta com cache de até 60 segundos. O botão força uma nova leitura.')
+    st.header('Atualizar dados')
+    temporada_nova=st.number_input('Temporada',min_value=2024,max_value=2100,value=2026,step=1)
+    if st.button('Atualizar dados',width='stretch'):
+        st.session_state['pedido_atualizacao']=int(temporada_nova)
+    st.caption('Busca jogos novos na API, treina, simula e publica. Pede confirmação antes.')
+
+def painel_atualizacao():
+    """Confirmação e execução do pipeline completo, pedido pela barra lateral ou pelo agente."""
+    resultado=st.session_state.pop('ultima_atualizacao',None)
+    if resultado:
+        ok,saida=resultado
+        (st.success if ok else st.error)('Dados atualizados e publicados.' if ok else
+                                         'A atualização parou. Os resultados anteriores continuam no banco.')
+        with st.expander('Saída do pipeline'):
+            st.code(saida)
+    temporada=st.session_state.get('pedido_atualizacao')
+    if not temporada:
+        return
+    with st.container(border=True):
+        st.markdown(f'**Atualizar os dados da temporada {temporada}?**')
+        st.caption('Busca os jogos na API, trata, treina, simula 1.000 temporadas e grava no PostgreSQL. '
+                   'Leva alguns minutos; deixe esta página aberta.')
+        faltando=verificar_requisitos()
+        for item in faltando:
+            st.error(item)
+        confirmar,cancelar=st.columns(2)
+        if cancelar.button('Cancelar',width='stretch'):
+            st.session_state.pop('pedido_atualizacao',None)
+            st.rerun()
+        if confirmar.button('Atualizar agora',type='primary',width='stretch',disabled=bool(faltando)):
+            with st.status('Rodando o pipeline...',expanded=True) as status:
+                saida=st.empty()
+                ok,texto=rodar_pipeline(temporada,lambda parcial: saida.code(parcial))
+                status.update(label='Concluído' if ok else 'A atualização parou',state='complete' if ok else 'error')
+            st.session_state.pop('pedido_atualizacao',None)
+            st.session_state['ultima_atualizacao']=(ok,texto[-6000:])
+            st.cache_data.clear()
+            st.rerun()
+
+painel_atualizacao()
 try:
     historico=execucoes()
 except Exception:
@@ -247,6 +288,9 @@ with pergunte:
             resposta=responder(pergunta,dados,anteriores,chave=chave)
         conversa.append({'role':'assistant','content':resposta.texto,
                          'passos':[(p.ferramenta,p.argumentos,p.ok) for p in resposta.passos],'via_ia':resposta.via_ia})
+        if resposta.pede_atualizacao:
+            st.session_state['pedido_atualizacao']=resposta.pede_atualizacao
+            st.rerun()
     with caixa:
         for m in conversa:
             with st.chat_message(m['role']):

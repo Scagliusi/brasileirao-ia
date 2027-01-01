@@ -19,9 +19,11 @@ Você precisa do Python 3.11 ou mais novo e de um PostgreSQL rodando.
 2. Dê dois cliques em `atualizar_resultados.cmd` para buscar os jogos, treinar, simular e salvar no banco.
 3. Dê dois cliques em `abrir_app.cmd` para abrir o painel no navegador.
 
+Também dá para atualizar pelo painel: botão **Atualizar dados** na barra lateral, ou pedindo "atualiza os dados" na aba Pergunte à IA. Nos dois casos aparece um botão de confirmação antes de rodar.
+
 Os arquivos `.cmd` são atalhos do Windows: cada um roda os comandos de terminal por você. Na primeira vez eles criam o ambiente virtual (`.venv`) e instalam o `requirements.txt`.
 
-Pelo terminal, com o `.venv` ativado:
+Pelo terminal, sempre na pasta do projeto (a que tem o `pipeline.py`), com o `.venv` ativado:
 
 ```powershell
 python pipeline.py completo --temporada 2026 --simulacoes 1000 --seed 42
