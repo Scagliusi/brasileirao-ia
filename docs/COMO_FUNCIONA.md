@@ -40,8 +40,9 @@ Publicar a mesma execução duas vezes devolve o mesmo ID, sem duplicar linhas. 
 
 ## Agente de IA (aba Pergunte à IA)
 
-- Usa o Claude com ferramentas que só leem a execução escolhida: tabela, resumo de um time, previsão de um jogo, próximos jogos, ranking de chances e chance numa posição (`src/agente/`).
-- Não treina, não simula e não muda nada no banco.
+- Usa o Claude com ferramentas que leem a execução escolhida: tabela, resumo de um time, previsão de um jogo, próximos jogos, ranking de chances e chance numa posição (`src/agente/`).
+- Se você pedir para atualizar os dados, a ferramenta `pedir_atualizacao` só mostra um botão de confirmação no topo do painel. O pipeline roda apenas depois do clique em **Atualizar agora**.
+- A atualização chama `python pipeline.py completo` num processo separado (`src/agente/atualizacao.py`), o mesmo comando do `atualizar_resultados.cmd`, e mostra a saída na tela. Antes, confere se o `.env` tem `FOOTBALL_DATA_KEY` e `DATABASE_URL`.
 - Precisa de `ANTHROPIC_API_KEY` no `.env`. Sem ela, a aba responde perguntas comuns num modo simples, sem IA.
 - O modelo padrão é `claude-opus-5-6`. Dá para trocar com `BRASILEIRAO_IA_MODELO`. Cada pergunta gasta tokens da conta na Anthropic.
 

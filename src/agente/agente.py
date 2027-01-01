@@ -23,6 +23,7 @@ Como trabalhar:
 - Se o usuário citar um time com apelido ou sem acento, tente o nome mais provável; se a ferramenta não achar, diga quais times existem.
 - Se um confronto não estiver entre os jogos restantes, explique que ele pode já ter acontecido.
 - Você não faz apostas nem recomenda apostar. Odds justas são só 1/probabilidade, sem margem.
+- Se o usuário pedir para atualizar os dados, use pedir_atualizacao e diga que ele precisa clicar em "Atualizar agora" no topo da tela. Se faltar algo, explique o que falta.
 - Se a pergunta não for sobre o campeonato, diga em uma linha que você só responde sobre o Brasileirão deste painel."""
 
 
@@ -38,6 +39,7 @@ class RespostaAgente:
     texto: str
     passos: list[Passo] = field(default_factory=list)
     via_ia: bool = True
+    pede_atualizacao: int | None = None  # temporada que o usuário quer atualizar
 
 
 def tem_chave(chave: str | None = None) -> bool:
@@ -48,8 +50,19 @@ def _json(obj) -> str:
     return json.dumps(obj, ensure_ascii=False, default=str)
 
 
+def pedido_de_atualizacao(dados: DadosBrasileirao, temporada: int | None) -> dict:
+    from src.agente.atualizacao import verificar_requisitos
+    temporada = int(temporada or dados.meta.get('temporada') or 2026)
+    faltando = verificar_requisitos()
+    if faltando:
+        return {'status': 'impossivel', 'temporada': temporada, 'faltando': faltando}
+    return {'status': 'aguardando_confirmacao', 'temporada': temporada,
+            'mensagem': 'O painel mostrou um botão para o usuário confirmar. Nada roda sem o clique dele. '
+                        'Leva alguns minutos: busca a API, trata, treina, simula e grava no banco.'}
+
+
 def criar_ferramentas(dados: DadosBrasileirao, passos: list[Passo]):
-    """Ferramentas do agente. Todas só leem a execução publicada."""
+    """Ferramentas do agente. Só a de atualização pede para rodar algo, e ela espera o clique do usuário."""
     from anthropic import beta_tool
 
     def registrar(nome, args, funcao):
@@ -128,8 +141,21 @@ def criar_ferramentas(dados: DadosBrasileirao, passos: list[Passo]):
         return registrar('chance_em_posicao', {'time': time, 'posicao': posicao},
                          lambda: dados.chance_na_posicao(time, posicao))
 
+    @beta_tool
+    def pedir_atualizacao(temporada: int = 0) -> str:
+        """Pede para atualizar os dados: buscar jogos novos na API, treinar, simular e publicar.
+
+        Use quando o usuário pedir para atualizar, recarregar ou rodar o programa de novo.
+        Não executa nada sozinha: mostra um botão de confirmação no painel.
+
+        Args:
+            temporada: Ano do campeonato (ex.: 2027). Use 0 para a temporada da execução atual.
+        """
+        return registrar('pedir_atualizacao', {'temporada': temporada},
+                         lambda: pedido_de_atualizacao(dados, temporada or None))
+
     return [ver_contexto, ver_tabela, resumo_do_time, prever_jogo,
-            proximos_jogos, ranking_de_chances, chance_em_posicao]
+            proximos_jogos, ranking_de_chances, chance_em_posicao, pedir_atualizacao]
 
 
 def responder(pergunta: str, dados: DadosBrasileirao, historico: list[dict] | None = None,
@@ -171,7 +197,13 @@ def responder(pergunta: str, dados: DadosBrasileirao, historico: list[dict] | No
     texto = '\n'.join(b.text for b in final.content if b.type == 'text').strip()
     if final.stop_reason == 'max_tokens':
         texto += '\n\n_(resposta cortada por tamanho)_'
-    return RespostaAgente(texto or 'Não encontrei uma resposta. Tente perguntar de outro jeito.', passos)
+    pedido = next((p for p in passos if p.ferramenta == 'pedir_atualizacao' and p.ok), None)
+    temporada = None
+    if pedido:
+        resultado = pedido_de_atualizacao(dados, pedido.argumentos.get('temporada') or None)
+        temporada = resultado['temporada'] if resultado['status'] == 'aguardando_confirmacao' else None
+    return RespostaAgente(texto or 'Não encontrei uma resposta. Tente perguntar de outro jeito.', passos,
+                          pede_atualizacao=temporada)
 
 
 def _aviso(motivo: str, pergunta: str, dados: DadosBrasileirao) -> RespostaAgente:
@@ -186,7 +218,8 @@ AJUDA = ('Posso responder perguntas como:\n'
          '- "quem ganha Flamengo x Palmeiras?"\n'
          '- "como está a tabela?"\n'
          '- "chances do Corinthians"\n'
-         '- "quem vai cair?" ou "quem tem mais chance de título?"')
+         '- "quem vai cair?" ou "quem tem mais chance de título?"\n'
+         '- "atualiza os dados" (pede confirmação antes de rodar)')
 
 
 def _pct(v):
@@ -214,6 +247,16 @@ def responder_offline(pergunta: str, dados: DadosBrasileirao) -> RespostaAgente:
         linhas = [f"{i}. {r['time']}: {_pct(r['chance_pct'])}" for i, r in enumerate(dados.ranking(metrica, 5), 1)]
         return f'**{titulo}** (segundo o modelo)\n' + '\n'.join(linhas)
 
+    if any(p in texto for p in ('atualiz', 'rodar de novo', 'roda de novo', 'rodar o programa', 'dados novos')):
+        ano = next((int(a) for a in texto.split() if a.isdigit() and len(a) == 4), None)
+        passos.append(Passo('pedir_atualizacao', {'temporada': ano or 0}))
+        pedido = pedido_de_atualizacao(dados, ano)
+        if pedido['status'] == 'impossivel':
+            return RespostaAgente('Não dá para atualizar ainda:\n' + '\n'.join(f'- {f}' for f in pedido['faltando']),
+                                  passos, via_ia=False)
+        return RespostaAgente(f"Posso atualizar a temporada {pedido['temporada']}. Confirme no botão "
+                              '**Atualizar agora**, no topo da tela. Leva alguns minutos.',
+                              passos, via_ia=False, pede_atualizacao=pedido['temporada'])
     if len(times) >= 2:
         passos.append(Passo('prever_jogo', {'time_a': times[0], 'time_b': times[1]}))
         resposta = _texto_jogo(dados.prever_jogo(times[0], times[1]))
