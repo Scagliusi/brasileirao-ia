@@ -1,0 +1,58 @@
+# Como funciona
+
+## Etapas do pipeline
+
+Cada etapa pode rodar sozinha (`python pipeline.py <etapa>`):
+
+| Etapa | O que faz |
+|---|---|
+| `atualizar` | Lê o CSV histórico e a API, padroniza nomes e datas, calcula as features e o estado atual de cada time |
+| `treinar` | Treina a regressão logística. Se os dados e o código não mudaram, reaproveita o modelo salvo |
+| `simular` | Roda o Monte Carlo a partir da tabela real e calcula as chances de cada jogo restante |
+| `salvar` | Grava tudo no PostgreSQL numa única transação |
+| `preparar-banco` | Cria as tabelas de resultado que faltarem, sem apagar nada |
+| `completo` | Todas as etapas acima em sequência |
+
+O modelo e os resultados ficam em `artifacts/`. A resposta da API fica em `artifacts/api/`, sem a chave. Se o código em `src/` mudar, o `treinar` roda de novo antes de simular.
+
+Publicar a mesma execução duas vezes devolve o mesmo ID, sem duplicar linhas. Execuções antigas não são apagadas.
+
+## Modelo
+
+- Regressão logística com `C=0.01` e `max_iter=1000`, treinada com jogos desde 2012.
+- 27 features por jogo: Elo sazonal (K=18, volta 25% para a média a cada temporada) e médias EWM (span=5) de pontos, gols, gols sofridos e vitórias, gerais e por mando.
+- Ainda não calculo uma métrica de validação na publicação, então `log_loss_validacao` fica vazio.
+
+## Monte Carlo
+
+- Cada temporada simulada começa da tabela real de hoje.
+- Para cada jogo, o modelo dá as chances de vitória, empate e derrota, sorteio o resultado e depois o placar.
+- Depois de cada jogo, atualizo pontos, médias e Elo, como aconteceria de verdade.
+- A simulação em lote (`src/simulation/lote.py`) roda todas as temporadas ao mesmo tempo com NumPy, com as mesmas fórmulas da versão original (`monte_carlo.py`). Com uma temporada só, as duas dão o mesmo resultado.
+- A seed torna o resultado reproduzível para a mesma quantidade de simulações.
+
+## Painel
+
+- Só lê o banco. Abrir o painel não roda treino nem simulação.
+- Probabilidades ficam de 0 a 100. Odd justa é `1 / p`, sem margem de casa de aposta.
+- As previsões dos jogos usam o estado real de hoje, sem atualizar os times entre esses jogos.
+- A "projeção com posições distintas" escolhe uma posição para cada time maximizando a soma das chances. Não é a chance da tabela inteira acontecer.
+
+## Agente de IA (aba Pergunte à IA)
+
+- Usa o Claude com ferramentas que só leem a execução escolhida: tabela, resumo de um time, previsão de um jogo, próximos jogos, ranking de chances e chance numa posição (`src/agente/`).
+- Não treina, não simula e não muda nada no banco.
+- Precisa de `ANTHROPIC_API_KEY` no `.env`. Sem ela, a aba responde perguntas comuns num modo simples, sem IA.
+- O modelo padrão é `claude-opus-5-6`. Dá para trocar com `BRASILEIRAO_IA_MODELO`. Cada pergunta gasta tokens da conta na Anthropic.
+
+## Limites conhecidos
+
+- Desempate por pontos, vitórias, saldo e gols pró. Cartões e confronto direto não entram.
+- G4 e G6 são posições na tabela, não garantia de vaga em torneio.
+- Jogo adiado ou sem data: a simulação segue a ordem das rodadas e o painel avisa. A ordem real pode mudar as projeções.
+- Jogo em andamento, suspenso ou cancelado bloqueia a publicação até ser resolvido na API.
+- O CSV tem registros repetidos de 2006 com datas diferentes. Deixei como estão e eles aparecem nos avisos.
+
+## Notebook original
+
+`src/data/tratamento.ipynb` é o notebook onde fiz o tratamento e a modelagem. Ele usa `src/data/database.py` para falar com o banco e continua funcionando. As tabelas antigas `teams` e `matches` (`src/data/models.py`) ficaram no banco, mas o painel não usa.

@@ -1,9 +1,45 @@
 # Brasileirão IA
 
-Projeções do campeonato com regressão logística, simulação Monte Carlo, PostgreSQL e Streamlit, com um agente de IA que responde perguntas sobre os resultados publicados.
+Projeto pessoal para prever o Campeonato Brasileiro. Comecei num notebook, tratando os dados e treinando o modelo, e depois organizei o código em módulos com um painel em Streamlit.
 
-- **Abrir painel:** `abrir_app.cmd`
-- **Atualizar dados e publicar:** `atualizar_resultados.cmd`
-- **Guia completo:** [COMO_USAR.md](COMO_USAR.md)
+## Como funciona
 
-O notebook original foi preservado. O painel lê resultados publicados; não roda simulações ao abrir.
+1. **Dados:** junto o histórico de jogos (CSV, desde 2003) com os jogos de 2024 em diante da API [football-data.org](https://www.football-data.org/).
+2. **Features:** para cada jogo calculo Elo e médias recentes (EWM) de pontos, gols e vitórias, gerais e por mando de campo.
+3. **Modelo:** regressão logística que dá a chance de vitória do mandante, empate ou vitória do visitante.
+4. **Monte Carlo:** simulo o resto da temporada 1.000 vezes, jogo a jogo, atualizando tabela, médias e Elo depois de cada placar.
+5. **Painel:** os resultados vão para o PostgreSQL e o Streamlit mostra a tabela, as chances de título, G4, G6 e Z4 e as previsões de cada jogo.
+6. **Pergunte à IA:** uma aba onde dá para perguntar em português ("quem ganha Flamengo x Palmeiras?") e um agente com o Claude consulta os resultados publicados.
+
+## Como rodar (Windows)
+
+Você precisa do Python 3.11 ou mais novo e de um PostgreSQL rodando.
+
+1. Copie `.env.example` para `.env` e preencha `DATABASE_URL`, `FOOTBALL_DATA_KEY` e, se quiser a aba de IA, `ANTHROPIC_API_KEY`.
+2. Dê dois cliques em `atualizar_resultados.cmd` para buscar os jogos, treinar, simular e salvar no banco.
+3. Dê dois cliques em `abrir_app.cmd` para abrir o painel no navegador.
+
+Os arquivos `.cmd` são atalhos do Windows: cada um roda os comandos de terminal por você. Na primeira vez eles criam o ambiente virtual (`.venv`) e instalam o `requirements.txt`.
+
+Pelo terminal, com o `.venv` ativado:
+
+```powershell
+python pipeline.py completo --temporada 2026 --simulacoes 1000 --seed 42
+python -m streamlit run app/streamlit_app.py
+python -m unittest discover -s tests -v
+```
+
+## Estrutura
+
+```
+app/streamlit_app.py        painel
+pipeline.py                 etapas: atualizar, treinar, simular, salvar
+src/data/                   leitura do CSV e da API, banco de dados e o notebook original
+src/features/               Elo e médias recentes
+src/models/                 treino da regressão logística
+src/simulation/             estado atual dos times e Monte Carlo
+src/agente/                 agente de IA da aba Pergunte à IA
+tests/                      testes com dados de exemplo
+```
+
+Detalhes do método, das hipóteses e de cada comando estão em [docs/COMO_FUNCIONA.md](docs/COMO_FUNCIONA.md).

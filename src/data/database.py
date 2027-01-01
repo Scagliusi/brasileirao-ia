@@ -1,4 +1,7 @@
-"""Nomes usados no notebook, agora também compatíveis com imports src.data."""
+"""Atalhos do banco usados no notebook (src/data/tratamento.ipynb).
+
+O notebook faz `from database import ...` estando na pasta src/data.
+"""
 from functools import lru_cache
 from pathlib import Path
 import sys
@@ -10,6 +13,10 @@ from src.data.persistencia import (obter_engine, inicializar_controle, salvar_re
                                   ler_resultados, listar_execucoes,
                                   criar_execucao as _criar_execucao,
                                   salvar_classificacao_atual as _salvar_classificacao)
+
+__all__ = ['create_tables', 'testar_conexao', 'criar_execucao', 'salvar_classificacao_atual',
+           'salvar_resultados', 'ler_resultados', 'listar_execucoes', 'inicializar_controle']
+
 
 @lru_cache(maxsize=1)
 def _engine():
