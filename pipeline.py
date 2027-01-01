@@ -13,7 +13,6 @@ def codigo_assinatura():
 
 
 def atualizar(csv, temporada, pasta=ARTEFATOS):
-    
     from src.data.preparar_dados import atualizar_dados
     from src.features.build_features import construir_features
     from src.simulation.estados import preparar_estados
@@ -48,7 +47,7 @@ def treinar(pasta=ARTEFATOS):
 
 def simular(n_simulacoes=1000, seed=42, pasta=ARTEFATOS):
     import numpy as np
-    from src.simulation.monte_carlo import rodar_monte_carlo, resumir_monte_carlo
+    from src.simulation.monte_carlo import resumir_monte_carlo
     from src.simulation.lote import simular_lote
     from src.simulation.probabilidades import probabilidades_jogos
     dados, modelo = carregar('dados', pasta), carregar('modelo_final', pasta)
@@ -69,10 +68,8 @@ def simular(n_simulacoes=1000, seed=42, pasta=ARTEFATOS):
         raise ValueError('Temporada sem classificação atual; confira os jogos realizados.')
     times = set(jogos['time_mandante']) | set(jogos['time_visitante'])
     if times - set(estado['time']):
-
         raise ValueError('Há times futuros sem estado atual. Confira nomes e jogos realizados.')
     if jogos['rodada'].isna().any():
-
         raise ValueError('Há jogos sem rodada; confira o calendário na API.')
     if 'status' in jogos and not jogos['status'].isin(['SCHEDULED', 'TIMED', 'POSTPONED']).all():
         raise ValueError('Há jogos em andamento, suspensos ou cancelados. Atualize após a conclusão ou correção na API.')
@@ -86,23 +83,16 @@ def simular(n_simulacoes=1000, seed=42, pasta=ARTEFATOS):
         print(avisos[-1], flush=True)
     pares = set(zip(mando['time'], mando['casa']))
     if any((t, c) not in pares for t in times for c in (0, 1)):
-
         raise ValueError('Histórico de mando incompleto para os times da temporada.')
     campos = [c for c in estado if c.endswith('_atual')]
     campos_mando = [c for c in mando if c.endswith('_atual')]
-
     if not np.isfinite(estado[campos].to_numpy(dtype=float)).all() or not np.isfinite(mando[campos_mando].to_numpy(dtype=float)).all():
-
         raise ValueError('Estados com médias ausentes; confira o histórico.')
-    
+
     df_mc = simular_lote(jogos_simulacao, estado, mando, modelo['modelo_final'], n_simulacoes, seed)
-
     resumo_mc, prob_posicao, tabela_projetada = resumir_monte_carlo(df_mc, n_simulacoes)
-
     tabela_real = dados['estado_tabela'].copy()
-
     tabela_real['posicao'] = range(1, len(tabela_real) + 1)
-
     resultado = dict(assinatura=chave, dados_assinatura=dados['assinatura'], codigo=modelo['codigo'],
                      gerado_em=datetime.now(timezone.utc).isoformat(), avisos=avisos,
                      ultima_partida=str(dados['df_completo']['data'].max()),
@@ -112,21 +102,18 @@ def simular(n_simulacoes=1000, seed=42, pasta=ARTEFATOS):
                      df_mc=df_mc, resumo_mc=resumo_mc, prob_posicao=prob_posicao,
                      tabela_projetada=tabela_projetada, tabela_real=tabela_real,
                      probabilidades_jogos=probabilidades_jogos(jogos, estado, mando, modelo['modelo_final']))
-    
     salvar(nome, resultado, pasta)
     salvar('resultado_atual', resultado, pasta)
     return resultado
 
 
 def main():
-
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('etapa', choices=['atualizar', 'treinar', 'simular', 'salvar', 'preparar-banco', 'completo'])
     parser.add_argument('--csv', type=Path, default=RAIZ / 'src/data/brasileirao_historico.csv')
     parser.add_argument('--temporada', type=int, default=2026)
     parser.add_argument('--simulacoes', type=int, default=1000)
     parser.add_argument('--seed', type=int, default=42)
-
     args = parser.parse_args()
 
     if args.etapa == 'completo':

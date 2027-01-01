@@ -1,7 +1,6 @@
 """Persistência transacional nas tabelas já existentes do projeto."""
 import os
 import json
-from datetime import datetime
 import numpy as np
 import pandas as pd
 from sqlalchemy import create_engine, text, inspect

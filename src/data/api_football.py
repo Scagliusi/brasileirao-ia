@@ -1,13 +1,12 @@
+import json
 import os
+from pathlib import Path
+
+import pandas as pd
 import requests
 from dotenv import load_dotenv
-import pandas as pd
-import json
 
-from pathlib import Path
 load_dotenv(Path(__file__).resolve().parents[2] / ".env")
-
-
 
 
 def buscar_jogos_brasileirao(ano):

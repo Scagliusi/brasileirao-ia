@@ -1,5 +1,4 @@
 import pandas as pd
-import numpy as np
 from src.data.api_football import buscar_jogos_brasileirao
 
 ANOS_API = (2024, 2025, 2026)
