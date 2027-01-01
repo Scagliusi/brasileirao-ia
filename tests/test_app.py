@@ -30,7 +30,7 @@ class AppTests(TestCase):
         with patch('src.data.persistencia.listar_execucoes',return_value=hist), patch('src.data.persistencia.ler_resultados',return_value=(2,tabelas)):
             app=AppTest.from_file(str(APP),default_timeout=20).run()
             self.assertFalse(app.exception)
-            self.assertEqual(len(app.tabs),5)
+            self.assertEqual(len(app.tabs),6)
             self.assertEqual(app.metric[0].value,'2')
             next(s for s in app.selectbox if s.label=='Escolha seu time').select('B')
             app.run()
@@ -39,6 +39,16 @@ class AppTests(TestCase):
             app.run()
             self.assertFalse(app.exception)
             self.assertEqual(len(app.get('download_button')),4)
+
+    def test_pergunte_sem_chave(self):
+        hist,tabelas=fixture()
+        with patch('src.data.persistencia.listar_execucoes',return_value=hist), patch('src.data.persistencia.ler_resultados',return_value=(2,tabelas)), \
+             patch.dict('os.environ',{'ANTHROPIC_API_KEY':'','ANTHROPIC_AUTH_TOKEN':''}):
+            app=AppTest.from_file(str(APP),default_timeout=20).run()
+            app.chat_input[0].set_value('quem ganha B x A?').run()
+            self.assertFalse(app.exception)
+            textos=' '.join(m.value for m in app.markdown)
+            self.assertIn('Vitória do B: 30.0%',textos)
 
     def test_sem_publicacao(self):
         with patch('src.data.persistencia.listar_execucoes',return_value=pd.DataFrame()):

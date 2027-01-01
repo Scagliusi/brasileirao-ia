@@ -1,6 +1,6 @@
 # Brasileirão IA
 
-Aplicação local completa para atualizar dados, treinar a Logistic B, simular o campeonato, publicar no PostgreSQL e consultar resultados no Streamlit. **Não contém agente.**
+Aplicação local completa para atualizar dados, treinar a Logistic B, simular o campeonato, publicar no PostgreSQL e consultar resultados no Streamlit. A aba **Pergunte à IA** tem um agente que só lê os resultados publicados.
 
 ## Abrir e atualizar
 
@@ -10,6 +10,13 @@ Aplicação local completa para atualizar dados, treinar a Logistic B, simular o
 - Repetir uma publicação idêntica devolve o mesmo ID, sem duplicar linhas. As execuções anteriores não são apagadas.
 
 O PostgreSQL precisa estar em execução. O `.env` da raiz deve definir `DATABASE_URL` (driver postgresql+psycopg) e `FOOTBALL_DATA_KEY`. As credenciais existentes foram preservadas.
+
+## Agente de IA (aba Pergunte à IA)
+
+- Digite perguntas como "quem ganha Flamengo x Palmeiras?" ou "quem vai cair?". O agente usa o Claude para entender a pergunta e chama ferramentas que leem as tabelas desta execução (`src/agente/`).
+- Ele não treina, não simula e não altera dados: só consulta o que o pipeline publicou.
+- Configure `ANTHROPIC_API_KEY` no `.env` (veja `.env.example`). Sem a chave, a aba funciona no modo simples, sem IA, para perguntas comuns.
+- O modelo padrão é `claude-opus-5-6`; troque com `BRASILEIRAO_IA_MODELO` no `.env`. Cada pergunta consome tokens da sua conta na Anthropic.
 
 ## Comandos individuais
 
@@ -62,6 +69,8 @@ As probabilidades no banco e painel estão na escala **0 a 100**. Odds são calc
 | `src/data/database.py` | Nomes de funções já utilizados pelo notebook |
 | `src/cache.py` | Gravação atômica e leitura dos artefatos |
 | `app/streamlit_app.py` | Painel somente de leitura |
+| `src/agente/dados.py` | Consultas do agente sobre a execução publicada |
+| `src/agente/agente.py` | Agente (Claude + ferramentas) e modo simples sem chave |
 
 São publicadas `execucoes_modelo`, `classificacao_atual`, `probabilidades_times`, `probabilidades_posicao` e `probabilidades_jogos`. `pipeline_publicacoes` identifica execuções completas e guarda sua origem. As tabelas antigas `teams` e `matches` são preservadas; não são necessárias para este painel.
 

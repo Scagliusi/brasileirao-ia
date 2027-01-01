@@ -8,6 +8,8 @@ import altair as alt
 import streamlit as st
 from scipy.optimize import linear_sum_assignment
 from src.data.persistencia import listar_execucoes, ler_resultados
+from src.agente.dados import DadosBrasileirao
+from src.agente.agente import responder, tem_chave, AJUDA
 
 st.set_page_config(page_title='Brasileirão IA', page_icon='⚽', layout='wide')
 
@@ -114,7 +116,7 @@ destaque(e,'Líder hoje',lider['time'],f"{int(lider['pontos'])} pontos em {int(l
 destaque(f,'Favorito ao título',favorito['time'],f"{float(favorito['prob_titulo']):.1f}% de chance",AZUL)
 destaque(g,'Maior risco de Z4',risco['time'],f"{float(risco['prob_z4']):.1f}% de chance",VERMELHO)
 st.write('')
-visao,clubes,distribuicao,confrontos,metodo=st.tabs(['Campeonato','Meu time','Posições','Próximos jogos','Como foi calculado'])
+visao,clubes,distribuicao,confrontos,pergunte,metodo=st.tabs(['Campeonato','Meu time','Posições','Próximos jogos','Pergunte à IA','Como foi calculado'])
 with visao:
     left,right=st.columns(2)
     with left:
@@ -216,6 +218,44 @@ with confrontos:
             'odd_justa_d':st.column_config.NumberColumn('Odd justa E',format='%.2f'),
             'odd_justa_a':st.column_config.NumberColumn('Odd justa V',format='%.2f')})
         baixar(vista,'jogos_'+str(execucao_id))
+def chave_api():
+    try:
+        return st.secrets.get('ANTHROPIC_API_KEY')
+    except Exception:  # sem arquivo secrets.toml
+        return None
+
+with pergunte:
+    st.subheader('Pergunte à IA')
+    dados=DadosBrasileirao(real,resumo,posicoes,jogos,
+                           {**meta,'temporada':int(registro['temporada']),'num_simulacoes':int(registro['num_simulacoes'])})
+    chave=chave_api()
+    if tem_chave(chave):
+        st.caption('O agente usa o Claude e só consulta os resultados desta execução. Ele não treina nem simula nada.')
+    else:
+        st.info('Modo simples: sem ANTHROPIC_API_KEY no .env, respondo só perguntas comuns, sem IA. Veja o .env.example.')
+    with st.expander('Exemplos de perguntas'):
+        st.markdown(AJUDA)
+    conversa=st.session_state.setdefault('conversa',{}).setdefault(execucao_id,[])
+    if conversa and st.button('Limpar conversa'):
+        conversa.clear()
+    caixa=st.container()
+    pergunta=st.chat_input('Ex.: quem ganha Flamengo x Palmeiras?')
+    if pergunta:
+        conversa.append({'role':'user','content':pergunta})
+        with caixa, st.spinner('Consultando os resultados...'):
+            anteriores=[{'role':m['role'],'content':m['content']} for m in conversa[:-1]][-10:]
+            resposta=responder(pergunta,dados,anteriores,chave=chave)
+        conversa.append({'role':'assistant','content':resposta.texto,
+                         'passos':[(p.ferramenta,p.argumentos,p.ok) for p in resposta.passos],'via_ia':resposta.via_ia})
+    with caixa:
+        for m in conversa:
+            with st.chat_message(m['role']):
+                st.markdown(m['content'])
+                if m.get('passos'):
+                    with st.expander(('O que o agente consultou' if m.get('via_ia') else 'O que o modo simples consultou')):
+                        for nome,args,ok in m['passos']:
+                            st.markdown(f"- `{nome}({', '.join(f'{k}={v!r}' for k,v in args.items())})`" + ('' if ok else ' (não encontrou)'))
+
 with metodo:
     st.markdown('''**Modelo:** regressão logística B, 27 features; EWM com span=5; Elo com K=18 e regressão sazonal de 0,75.
 
@@ -225,7 +265,9 @@ with metodo:
 
 **Atualização:** execute `atualizar_resultados.cmd` na pasta do projeto. Depois clique em **Recarregar resultados**. Abrir o painel não executa o Monte Carlo.
 
-**Odds justas:** 1 dividido pela probabilidade, sem margem. Nenhum agente está implementado.''')
+**Odds justas:** 1 dividido pela probabilidade, sem margem.
+
+**Pergunte à IA:** o agente lê só as tabelas desta execução por meio de ferramentas (tabela, resumo do time, jogo, ranking, posição). Ele não altera o modelo, o treino nem os dados.''')
     st.write('Seed:',meta.get('seed'))
     st.write('Calculado em (UTC):',meta.get('gerado_em'))
     st.caption('A métrica de validação não foi recalculada nesta publicação. Fica vazia em vez de reutilizar um resultado antigo.')
