@@ -49,7 +49,7 @@ Depois disso, `treinar`, `simular` e `salvar` funcionam igual. O painel mostra u
 
 - **Classificação:** a tabela real de hoje.
 - **Previsão do modelo:** a tabela final prevista, chances de título, G4, G6 e Z4 e a chance de cada time em cada posição.
-- **Jogos da temporada:** escolha o ano e veja juntos os jogos que já aconteceram (✅ Real) e as previsões para os que faltam (🤖 Previsão IA, com fundo azul). Temporadas antigas aparecem como finalizadas, só com resultados reais.
+- **Jogos da temporada:** escolha o ano e veja juntos os jogos que já aconteceram (✅ Real) e as previsões para os que faltam (🤖 Previsão IA, com fundo amarelo-claro). Temporadas antigas aparecem como finalizadas, só com resultados reais.
 - **Converse com a IA:** barra fixa no rodapé; a última resposta aparece logo abaixo dos destaques.
 - **Fim da página:** atualizar dados históricos e gerar nova previsão, separados e com confirmação.
 
