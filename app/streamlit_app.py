@@ -13,7 +13,7 @@ from src.agente.graficos import graficos_para
 from src.config import ARTEFATOS
 from src.simulation.pre_temporada import ALPHA_ELO
 REDUCAO_ELO=round((1-ALPHA_ELO)*100)
-from src.agente.agente import responder, tem_chave, AJUDA
+from src.agente.agente import responder, descricao_provedor, AJUDA
 from src.agente.atualizacao import NOMES, rodar_pipeline, verificar_requisitos
 
 st.set_page_config(page_title='Brasileirão IA', page_icon='⚽', layout='wide')
@@ -212,10 +212,7 @@ dados=DadosBrasileirao(real,resumo,posicoes,jogos,
 chave=chave_api()
 conversa=st.session_state.setdefault('conversa',{}).setdefault(execucao_id,[])
 pergunta=st.chat_input('Pergunte sobre um time ou jogo. Ex.: quais as chances do Timão empatar contra o Verdão?')
-if tem_chave(chave):
-    st.caption('Digite na barra lá embaixo. O agente usa o Claude e consulta só os resultados desta execução.')
-else:
-    st.caption('Digite na barra lá embaixo. Modo simples: sem ANTHROPIC_API_KEY no .env, respondo perguntas comuns sem IA.')
+st.caption('Digite na barra lá embaixo. '+descricao_provedor(chave))
 if pergunta:
     conversa.append({'role':'user','content':pergunta})
     with st.spinner('Consultando os resultados...'):
@@ -430,7 +427,7 @@ with metodo:
 
 **Odds justas:** 1 dividido pela probabilidade, sem margem.
 
-**Converse com a IA:** a barra no rodapé da página fala com um agente que entende a pergunta, acha os times (inclusive por apelido) e consulta só os resultados publicados e o último estado do pipeline (Elo, médias e jogos da temporada). Os gráficos da resposta usam esses mesmos números. Ele não altera o modelo, o treino nem os dados.''')
+**Converse com a IA:** a barra no rodapé da página fala com um agente (por padrão um modelo local e gratuito, pelo Ollama) que entende a pergunta, acha os times (inclusive por apelido) e consulta só os resultados publicados e o último estado do pipeline (Elo, médias e jogos da temporada). Os gráficos da resposta usam esses mesmos números. Ele não altera o modelo, o treino nem os dados.''')
     st.write('Seed:',meta.get('seed'))
     st.write('Calculado em (UTC):',meta.get('gerado_em'))
     st.caption('A métrica de validação não foi recalculada nesta publicação. Fica vazia em vez de reutilizar um resultado antigo.')

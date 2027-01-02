@@ -1,7 +1,11 @@
 """Agente que entende perguntas em português e consulta a execução publicada.
 
-O Claude decide quais consultas fazer (ferramentas abaixo) e responde em texto.
-Sem chave da API, um interpretador simples responde as perguntas mais comuns.
+O modelo de linguagem decide quais consultas fazer (ferramentas abaixo) e escreve a resposta.
+Provedores (variável BRASILEIRAO_IA_PROVEDOR no .env):
+- ollama (padrão): modelo local e gratuito, rodando no próprio PC pelo Ollama;
+- claude: API da Anthropic (paga), se um dia houver ANTHROPIC_API_KEY;
+- simples: sem IA, só regras para as perguntas mais comuns.
+Se o provedor escolhido não responder, o modo simples assume e avisa.
 """
 from __future__ import annotations
 
@@ -9,10 +13,14 @@ import json
 import os
 import re
 from dataclasses import dataclass, field
+from typing import Callable
 
 from src.agente.dados import DadosBrasileirao, normalizar, pct
 
-MODELO = os.getenv('BRASILEIRAO_IA_MODELO', 'claude-opus-5-6')
+MODELO_CLAUDE = os.getenv('BRASILEIRAO_IA_MODELO', 'claude-opus-5-6')
+OLLAMA_URL = os.getenv('OLLAMA_URL', 'http://localhost:11434')
+MODELO_OLLAMA = os.getenv('OLLAMA_MODELO', 'qwen3:4b')
+MAX_RODADAS = 8  # limite de idas e vindas com as ferramentas por pergunta
 
 SISTEMA = """Você é o analista do painel Brasileirão IA, um projeto de previsão do Campeonato Brasileiro.
 Responda em português do Brasil.
@@ -45,11 +53,34 @@ class RespostaAgente:
     passos: list[Passo] = field(default_factory=list)
     via_ia: bool = True
     pede_atualizacao: int | None = None  # temporada que o usuário quer atualizar
-    acao: str = 'completo'  # historico, previsao ou completo
+    acao: str = 'completo'  # historico, previsao, completo ou pre_temporada
+
+
+@dataclass
+class Ferramenta:
+    nome: str
+    descricao: str
+    parametros: dict  # JSON Schema dos argumentos
+    funcao: Callable
+
+
+def provedor() -> str:
+    escolhido = os.getenv('BRASILEIRAO_IA_PROVEDOR', 'ollama').strip().lower()
+    return escolhido if escolhido in ('ollama', 'claude', 'simples') else 'ollama'
 
 
 def tem_chave(chave: str | None = None) -> bool:
     return bool(chave or os.getenv('ANTHROPIC_API_KEY') or os.getenv('ANTHROPIC_AUTH_TOKEN'))
+
+
+def descricao_provedor(chave: str | None = None) -> str:
+    """Frase curta para o painel dizer quem responde."""
+    escolhido = provedor()
+    if escolhido == 'ollama':
+        return f'Agente local e gratuito: {MODELO_OLLAMA} rodando no seu PC pelo Ollama.'
+    if escolhido == 'claude' and tem_chave(chave):
+        return f'Agente com a API da Anthropic ({MODELO_CLAUDE}). Cada pergunta é cobrada na sua conta.'
+    return 'Modo simples, sem IA: responde as perguntas mais comuns.'
 
 
 def _json(obj) -> str:
@@ -68,155 +99,162 @@ def pedido_de_atualizacao(dados: DadosBrasileirao, temporada: int | None, acao: 
                         'Leva alguns minutos.'}
 
 
-def criar_ferramentas(dados: DadosBrasileirao, passos: list[Passo]):
-    """Ferramentas do agente. Só a de atualização pede para rodar algo, e ela espera o clique do usuário."""
-    from anthropic import beta_tool
+def _obj(propriedades: dict, obrigatorios: list[str]) -> dict:
+    return {'type': 'object', 'properties': propriedades, 'required': obrigatorios}
 
-    def registrar(nome, args, funcao):
-        try:
-            resultado = funcao()
-            passos.append(Passo(nome, args))
-            return _json(resultado)
-        except ValueError as erro:  # time inexistente, métrica inválida...
-            passos.append(Passo(nome, args, ok=False))
-            return _json({'erro': str(erro)})
 
-    @beta_tool
-    def ver_contexto() -> str:
-        """Mostra temporada, data da última partida na base, quantidade de simulações, avisos e a lista de times."""
-        return registrar('ver_contexto', {}, dados.contexto)
+TIME = {'type': 'string', 'description': 'Nome do time, parte do nome ou apelido (ex.: "sao paulo", "Timão").'}
 
-    @beta_tool
-    def ver_tabela(limite: int = 20) -> str:
-        """Classificação real atual do campeonato.
 
-        Args:
-            limite: Quantas posições mostrar a partir do líder (1 a 20).
-        """
-        return registrar('ver_tabela', {'limite': limite}, lambda: dados.tabela(limite))
+def criar_ferramentas(dados: DadosBrasileirao) -> dict[str, Ferramenta]:
+    """Ferramentas do agente. Todas leem a execução publicada; pedir_atualizacao só abre uma confirmação."""
+    lista = [
+        Ferramenta('ver_contexto', 'Temporada, data da última partida na base, quantidade de simulações, avisos e a lista de times.',
+                   _obj({}, []), lambda: dados.contexto()),
+        Ferramenta('ver_tabela', 'Classificação real atual do campeonato.',
+                   _obj({'limite': {'type': 'integer', 'description': 'Quantas posições mostrar a partir do líder (1 a 20).'}}, []),
+                   lambda limite=20: dados.tabela(limite)),
+        Ferramenta('resumo_do_time', 'Posição, pontos, chances simuladas (título, G4, G6, Z4), Elo, médias recentes e forma (últimos 5 jogos) de um time.',
+                   _obj({'time': TIME}, ['time']), lambda time: dados.perfil_time(time)),
+        Ferramenta('analisar_confronto', 'Análise completa de um jogo entre dois times: chances de vitória, empate e derrota, '
+                   'posição, pontos, Elo, forma recente e chances de título/G4/Z4 de cada um, mais insights prontos.',
+                   _obj({'time_a': TIME, 'time_b': TIME}, ['time_a', 'time_b']),
+                   lambda time_a, time_b: dados.analisar_confronto(time_a, time_b)),
+        Ferramenta('proximos_jogos', 'Próximos jogos de um time com as probabilidades de cada resultado.',
+                   _obj({'time': TIME, 'limite': {'type': 'integer', 'description': 'Quantos jogos mostrar.'}}, ['time']),
+                   lambda time, limite=5: dados.jogos_do_time(time, limite)),
+        Ferramenta('ranking_de_chances', 'Times com maior chance simulada numa métrica.',
+                   _obj({'metrica': {'type': 'string', 'enum': ['titulo', 'g4', 'g6', 'z4']},
+                         'limite': {'type': 'integer', 'description': 'Quantos times mostrar.'}}, ['metrica']),
+                   lambda metrica='titulo', limite=5: dados.ranking(metrica, limite)),
+        Ferramenta('chance_em_posicao', 'Chance simulada de um time terminar exatamente numa posição.',
+                   _obj({'time': TIME, 'posicao': {'type': 'integer', 'description': 'Posição final (1 a 20).'}}, ['time', 'posicao']),
+                   lambda time, posicao: dados.chance_na_posicao(time, posicao)),
+        Ferramenta('pedir_atualizacao', 'Pede para rodar o pipeline. Não executa nada: abre uma confirmação no fim da página. '
+                   'Use quando o usuário pedir para atualizar os dados, gerar previsão nova ou prever uma temporada que não começou.',
+                   _obj({'temporada': {'type': 'integer', 'description': 'Ano do campeonato. 0 = temporada da execução atual.'},
+                         'acao': {'type': 'string', 'enum': ['historico', 'previsao', 'completo', 'pre_temporada'],
+                                  'description': 'historico = buscar jogos realizados; previsao = treinar, simular e publicar; '
+                                                 'completo = os dois; pre_temporada = prever temporada que não começou.'}}, []),
+                   lambda temporada=0, acao='completo': pedido_de_atualizacao(dados, temporada or None, acao)),
+    ]
+    return {f.nome: f for f in lista}
 
-    @beta_tool
-    def resumo_do_time(time: str) -> str:
-        """Posição, pontos, chances simuladas (título, G4, G6, Z4), Elo, médias recentes e forma (últimos 5 jogos) de um time.
 
-        Args:
-            time: Nome do time, pode ser parcial ou sem acento (ex.: "sao paulo").
-        """
-        return registrar('resumo_do_time', {'time': time}, lambda: dados.perfil_time(time))
+def executar(ferramentas: dict[str, Ferramenta], nome: str, argumentos: dict, passos: list[Passo]) -> str:
+    """Roda uma ferramenta e devolve o resultado em JSON (texto), registrando o passo para o painel."""
+    argumentos = argumentos or {}
+    if nome not in ferramentas:
+        passos.append(Passo(nome, argumentos, ok=False))
+        return _json({'erro': f'Ferramenta {nome} não existe.'})
+    try:
+        resultado = ferramentas[nome].funcao(**argumentos)
+    except (ValueError, TypeError) as erro:  # time inexistente, argumento faltando...
+        passos.append(Passo(nome, argumentos, ok=False))
+        return _json({'erro': str(erro)})
+    passos.append(Passo(nome, argumentos))
+    return _json(resultado)
 
-    @beta_tool
-    def prever_jogo(time_a: str, time_b: str) -> str:
-        """Probabilidades de vitória, empate e derrota de um confronto entre os jogos restantes.
 
-        Args:
-            time_a: Primeiro time citado.
-            time_b: Segundo time citado.
-        """
-        return registrar('prever_jogo', {'time_a': time_a, 'time_b': time_b},
-                         lambda: dados.prever_jogo(time_a, time_b))
-
-    @beta_tool
-    def analisar_confronto(time_a: str, time_b: str) -> str:
-        """Análise completa de um jogo entre dois times: chances de vitória, empate e derrota,
-        posição, pontos, Elo, forma recente e chances de título/G4/Z4 de cada um, mais insights prontos.
-
-        Args:
-            time_a: Primeiro time citado (nome, parte do nome ou apelido).
-            time_b: Segundo time citado.
-        """
-        return registrar('analisar_confronto', {'time_a': time_a, 'time_b': time_b},
-                         lambda: dados.analisar_confronto(time_a, time_b))
-
-    @beta_tool
-    def proximos_jogos(time: str, limite: int = 5) -> str:
-        """Próximos jogos de um time com as probabilidades de cada resultado.
-
-        Args:
-            time: Nome do time.
-            limite: Quantos jogos mostrar.
-        """
-        return registrar('proximos_jogos', {'time': time, 'limite': limite},
-                         lambda: dados.jogos_do_time(time, limite))
-
-    @beta_tool
-    def ranking_de_chances(metrica: str = 'titulo', limite: int = 5) -> str:
-        """Times com maior chance simulada numa métrica.
-
-        Args:
-            metrica: Uma destas: titulo, g4, g6, z4.
-            limite: Quantos times mostrar.
-        """
-        return registrar('ranking_de_chances', {'metrica': metrica, 'limite': limite},
-                         lambda: dados.ranking(metrica, limite))
-
-    @beta_tool
-    def chance_em_posicao(time: str, posicao: int) -> str:
-        """Chance simulada de um time terminar exatamente numa posição.
-
-        Args:
-            time: Nome do time.
-            posicao: Posição final (1 a 20).
-        """
-        return registrar('chance_em_posicao', {'time': time, 'posicao': posicao},
-                         lambda: dados.chance_na_posicao(time, posicao))
-
-    @beta_tool
-    def pedir_atualizacao(temporada: int = 0, acao: str = 'completo') -> str:
-        """Pede para rodar o pipeline. Não executa nada sozinha: mostra um botão de confirmação no fim da página.
-
-        Use quando o usuário pedir para atualizar os dados, gerar uma previsão nova ou rodar o programa de novo.
-
-        Args:
-            temporada: Ano do campeonato (ex.: 2027). Use 0 para a temporada da execução atual.
-            acao: "historico" (buscar jogos já realizados na API e tratar), "previsao" (treinar, simular e publicar),
-                "completo" (os dois) ou "pre_temporada" (prever uma temporada que ainda não começou, a partir do fim da anterior).
-        """
-        return registrar('pedir_atualizacao', {'temporada': temporada, 'acao': acao},
-                         lambda: pedido_de_atualizacao(dados, temporada or None, acao))
-
-    return [ver_contexto, ver_tabela, resumo_do_time, analisar_confronto, prever_jogo,
-            proximos_jogos, ranking_de_chances, chance_em_posicao, pedir_atualizacao]
+def _mensagens(pergunta: str, historico: list[dict] | None) -> list[dict]:
+    mensagens = [{'role': m['role'], 'content': m['content']} for m in (historico or [])
+                 if m.get('role') in ('user', 'assistant') and m.get('content')]
+    return mensagens + [{'role': 'user', 'content': pergunta}]
 
 
 def responder(pergunta: str, dados: DadosBrasileirao, historico: list[dict] | None = None,
               *, chave: str | None = None, cliente=None) -> RespostaAgente:
-    """Responde com o Claude; sem chave (ou se a API falhar), usa o modo simples."""
-    if cliente is None and not tem_chave(chave):
+    """Responde com o provedor escolhido; se ele falhar, o modo simples assume."""
+    escolhido = 'claude' if cliente is not None else provedor()
+    if escolhido == 'simples' or (escolhido == 'claude' and cliente is None and not tem_chave(chave)):
         return responder_offline(pergunta, dados)
-    import anthropic
-
-    cliente = cliente or anthropic.Anthropic(**({'api_key': chave} if chave else {}))
-    passos: list[Passo] = []
-    mensagens = [{'role': m['role'], 'content': m['content']} for m in (historico or [])
-                 if m.get('role') in ('user', 'assistant') and m.get('content')]
-    mensagens.append({'role': 'user', 'content': pergunta})
+    ferramentas, passos = criar_ferramentas(dados), []
     try:
-        runner = cliente.beta.messages.tool_runner(
-            model=MODELO,
-            max_tokens=16000,
-            system=SISTEMA,
-            tools=criar_ferramentas(dados, passos),
-            messages=mensagens,
-            output_config={'effort': 'medium'},
-            betas=['server-side-fallback-2026-07-01'],
-            fallbacks='default',
-            max_iterations=8,
-        )
-        final = runner.until_done()
-    except anthropic.AuthenticationError:
-        return _aviso('A chave da API da Anthropic foi recusada. Confira ANTHROPIC_API_KEY.', pergunta, dados)
-    except anthropic.RateLimitError:
-        return _aviso('Limite de uso da API atingido. Tente de novo em instantes.', pergunta, dados)
-    except anthropic.APIConnectionError:
-        return _aviso('Sem conexão com a API da Anthropic.', pergunta, dados)
-    except anthropic.APIStatusError as erro:
-        return _aviso(f'A API da Anthropic respondeu com erro {erro.status_code}.', pergunta, dados)
+        if escolhido == 'claude':
+            texto = _claude(pergunta, historico, ferramentas, passos, chave, cliente)
+        else:
+            texto = _ollama(pergunta, historico, ferramentas, passos)
+    except ProvedorIndisponivel as erro:
+        return _aviso(str(erro), pergunta, dados)
+    return _finalizar(texto, passos, dados)
 
-    if final.stop_reason == 'refusal':
-        return RespostaAgente('Não consigo responder essa pergunta. Pergunte sobre a tabela, um time ou um jogo.', passos)
-    texto = '\n'.join(b.text for b in final.content if b.type == 'text').strip()
-    if final.stop_reason == 'max_tokens':
-        texto += '\n\n_(resposta cortada por tamanho)_'
+
+class ProvedorIndisponivel(Exception):
+    """O modelo não respondeu (serviço desligado, modelo não baixado, chave recusada...)."""
+
+
+def _ollama(pergunta, historico, ferramentas, passos) -> str:
+    """Loop de ferramentas com a API local do Ollama (/api/chat). Não custa nada."""
+    import requests
+    tools = [{'type': 'function', 'function': {'name': f.nome, 'description': f.descricao, 'parameters': f.parametros}}
+             for f in ferramentas.values()]
+    mensagens = [{'role': 'system', 'content': SISTEMA}] + _mensagens(pergunta, historico)
+    corpo = {'model': MODELO_OLLAMA, 'tools': tools, 'stream': False}
+    if MODELO_OLLAMA.startswith('qwen3'):
+        corpo['think'] = False  # responde mais rápido num PC comum
+    texto = ''
+    for _ in range(MAX_RODADAS):
+        try:
+            r = requests.post(f'{OLLAMA_URL}/api/chat', json={**corpo, 'messages': list(mensagens)}, timeout=300)
+        except requests.ConnectionError:
+            raise ProvedorIndisponivel('O Ollama não está rodando neste PC. Abra o app Ollama e tente de novo.')
+        except requests.Timeout:
+            raise ProvedorIndisponivel('O modelo local demorou demais para responder.')
+        if r.status_code == 404:
+            raise ProvedorIndisponivel(f'O modelo {MODELO_OLLAMA} não está baixado. Rode no terminal: ollama pull {MODELO_OLLAMA}')
+        if not r.ok:
+            raise ProvedorIndisponivel(f'O Ollama respondeu com erro {r.status_code}.')
+        mensagem = r.json().get('message') or {}
+        mensagens.append(mensagem)
+        texto = re.sub(r'<think>.*?</think>', '', mensagem.get('content') or '', flags=re.S).strip()
+        chamadas = mensagem.get('tool_calls') or []
+        if not chamadas:
+            return texto
+        for chamada in chamadas:
+            funcao = chamada.get('function') or {}
+            argumentos = funcao.get('arguments') or {}
+            if isinstance(argumentos, str):
+                try:
+                    argumentos = json.loads(argumentos)
+                except json.JSONDecodeError:
+                    argumentos = {}
+            resultado = executar(ferramentas, funcao.get('name', ''), argumentos, passos)
+            mensagens.append({'role': 'tool', 'tool_name': funcao.get('name', ''), 'content': resultado})
+    return texto or 'Não consegui fechar a resposta. Tente perguntar de um jeito mais direto.'
+
+
+def _claude(pergunta, historico, ferramentas, passos, chave, cliente) -> str:
+    """Mesmo loop com a API da Anthropic (opcional, pago)."""
+    import anthropic
+    cliente = cliente or anthropic.Anthropic(**({'api_key': chave} if chave else {}))
+    tools = [{'name': f.nome, 'description': f.descricao, 'input_schema': f.parametros} for f in ferramentas.values()]
+    mensagens = _mensagens(pergunta, historico)
+    try:
+        for _ in range(MAX_RODADAS):
+            resposta = cliente.beta.messages.create(
+                model=MODELO_CLAUDE, max_tokens=16000, system=SISTEMA, tools=tools, messages=mensagens,
+                output_config={'effort': 'medium'}, betas=['server-side-fallback-2026-07-01'], fallbacks='default')
+            if resposta.stop_reason == 'refusal':
+                return 'Não consigo responder essa pergunta. Pergunte sobre a tabela, um time ou um jogo.'
+            texto = '\n'.join(b.text for b in resposta.content if b.type == 'text').strip()
+            if resposta.stop_reason != 'tool_use':
+                return texto + ('\n\n_(resposta cortada por tamanho)_' if resposta.stop_reason == 'max_tokens' else '')
+            mensagens.append({'role': 'assistant', 'content': resposta.content})
+            mensagens.append({'role': 'user', 'content': [
+                {'type': 'tool_result', 'tool_use_id': b.id, 'content': executar(ferramentas, b.name, b.input, passos)}
+                for b in resposta.content if b.type == 'tool_use']})
+    except anthropic.AuthenticationError:
+        raise ProvedorIndisponivel('A chave da API da Anthropic foi recusada. Confira ANTHROPIC_API_KEY.')
+    except anthropic.RateLimitError:
+        raise ProvedorIndisponivel('Limite de uso da API da Anthropic atingido.')
+    except anthropic.APIConnectionError:
+        raise ProvedorIndisponivel('Sem conexão com a API da Anthropic.')
+    except anthropic.APIStatusError as erro:
+        raise ProvedorIndisponivel(f'A API da Anthropic respondeu com erro {erro.status_code}.')
+    return 'Não consegui fechar a resposta. Tente perguntar de um jeito mais direto.'
+
+
+def _finalizar(texto: str, passos: list[Passo], dados: DadosBrasileirao) -> RespostaAgente:
     pedido = next((p for p in passos if p.ferramenta == 'pedir_atualizacao' and p.ok), None)
     temporada, acao = None, 'completo'
     if pedido:

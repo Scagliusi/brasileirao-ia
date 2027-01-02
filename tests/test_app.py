@@ -43,7 +43,7 @@ class AppTests(TestCase):
     def test_pergunte_sem_chave(self):
         hist,tabelas=fixture()
         with patch('src.data.persistencia.listar_execucoes',return_value=hist), patch('src.data.persistencia.ler_resultados',return_value=(2,tabelas)), \
-             patch.dict('os.environ',{'ANTHROPIC_API_KEY':'','ANTHROPIC_AUTH_TOKEN':''}):
+             patch.dict('os.environ',{'ANTHROPIC_API_KEY':'','ANTHROPIC_AUTH_TOKEN':'','BRASILEIRAO_IA_PROVEDOR':'simples'}):
             app=AppTest.from_file(str(APP),default_timeout=20).run()
             app.chat_input[0].set_value('quem ganha B x A?').run()
             self.assertFalse(app.exception)

@@ -61,7 +61,7 @@ class AtualizacaoTests(TestCase):
         hist, tabelas = fixture()
         with patch('src.data.persistencia.listar_execucoes', return_value=hist), \
              patch('src.data.persistencia.ler_resultados', return_value=(2, tabelas)), \
-             patch.dict('os.environ', {**CHAVES, 'ANTHROPIC_API_KEY': '', 'ANTHROPIC_AUTH_TOKEN': ''}), \
+             patch.dict('os.environ', {**CHAVES, 'ANTHROPIC_API_KEY': '', 'ANTHROPIC_AUTH_TOKEN': '', 'BRASILEIRAO_IA_PROVEDOR': 'simples'}), \
              patch('src.agente.atualizacao.rodar_pipeline', return_value=(True, 'Execução publicada: 3')) as rodar:
             app = AppTest.from_file(str(APP), default_timeout=20).run()
             app.chat_input[0].set_value('atualiza os dados').run()
@@ -76,7 +76,7 @@ class AtualizacaoTests(TestCase):
         hist, tabelas = fixture()
         with patch('src.data.persistencia.listar_execucoes', return_value=hist), \
              patch('src.data.persistencia.ler_resultados', return_value=(2, tabelas)), \
-             patch.dict('os.environ', {**CHAVES, 'ANTHROPIC_API_KEY': ''}), \
+             patch.dict('os.environ', {**CHAVES, 'ANTHROPIC_API_KEY': '', 'BRASILEIRAO_IA_PROVEDOR': 'simples'}), \
              patch('src.agente.atualizacao.rodar_pipeline', return_value=(True, 'ok')) as rodar:
             app = AppTest.from_file(str(APP), default_timeout=20).run()
             next(b for b in app.button if b.label == 'Atualizar dados históricos').click().run()

@@ -9,13 +9,13 @@ Projeto pessoal para prever o Campeonato Brasileiro. Comecei num notebook, trata
 3. **Modelo:** regressão logística que dá a chance de vitória do mandante, empate ou vitória do visitante.
 4. **Monte Carlo:** simulo o resto da temporada 1.000 vezes, jogo a jogo, atualizando tabela, médias e Elo depois de cada placar.
 5. **Painel:** os resultados vão para o PostgreSQL e o Streamlit mostra a tabela, as chances de título, G4, G6 e Z4 e as previsões de cada jogo.
-6. **Converse com a IA:** uma barra fixa no rodapé do painel onde dá para perguntar em português, do jeito que se fala ("quais as chances do Timão empatar contra o Verdão?"). Um agente com o Claude acha os times, busca os números no banco e responde com insights e gráficos.
+6. **Converse com a IA:** uma barra fixa no rodapé do painel onde dá para perguntar em português, do jeito que se fala ("quais as chances do Timão empatar contra o Verdão?"). Um agente acha os times, busca os números no banco e responde com insights e gráficos. Por padrão ele usa o `qwen3:4b`, um modelo grátis que roda no seu PC pelo Ollama.
 
 ## Como rodar (Windows)
 
 Você precisa do Python 3.11 ou mais novo e de um PostgreSQL rodando.
 
-1. Copie `.env.example` para `.env` e preencha `DATABASE_URL`, `FOOTBALL_DATA_KEY` e, se quiser a aba de IA, `ANTHROPIC_API_KEY`.
+1. Copie `.env.example` para `.env` e preencha `DATABASE_URL` e `FOOTBALL_DATA_KEY`. Para a conversa com IA, instale o Ollama e rode `ollama pull qwen3:4b` (veja [docs/COMO_FUNCIONA.md](docs/COMO_FUNCIONA.md)).
 2. Dê dois cliques em `atualizar_resultados.cmd` para buscar os jogos, treinar, simular e salvar no banco.
 3. Dê dois cliques em `abrir_app.cmd` para abrir o painel no navegador.
 

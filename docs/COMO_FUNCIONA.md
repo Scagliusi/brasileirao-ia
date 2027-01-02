@@ -60,15 +60,34 @@ Depois disso, `treinar`, `simular` e `salvar` funcionam igual. O painel mostra u
 
 ## Agente de IA (Converse com a IA)
 
-- Usa o Claude com ferramentas que leem a execução escolhida: tabela, resumo de um time, análise de um confronto, próximos jogos, ranking de chances e chance numa posição (`src/agente/`).
+### Qual IA responde
+
+Por padrão, um modelo que roda no seu próprio PC pelo [Ollama](https://ollama.com): grátis, sem chave e sem mandar dados para fora.
+
+- **Modelo:** `qwen3:4b`, da Alibaba, com download de 2,5 GB. Em geral roda com 8 GB de RAM (estimativa pelo tamanho do modelo) e não precisa de placa de vídeo; com uma, fica mais rápido.
+- **Por que esse:** a página do Qwen3 no Ollama marca suporte a ferramentas (tool calling), que é o que o agente usa para consultar os dados. Ele também entende português bem e é pequeno o bastante para um PC comum.
+- **Mais leve:** `qwen3:1.7b` (1,4 GB), para PCs com pouca memória, mas erra mais.
+- **Mais esperto:** `qwen3:8b` (5,2 GB), com 16 GB de RAM.
+- Para trocar, mude `OLLAMA_MODELO` no `.env`. O modo de raciocínio longo do Qwen3 fica desligado para responder mais rápido.
+
+Outras opções, em `BRASILEIRAO_IA_PROVEDOR` no `.env`: `claude` (API paga da Anthropic, precisa de `ANTHROPIC_API_KEY`) ou `simples` (sem IA). Se o Ollama estiver fechado ou o modelo não estiver baixado, o painel avisa e responde no modo simples.
+
+### Instalar o Ollama no Windows
+
+1. Baixe e rode o instalador em https://ollama.com/download (arquivo `OllamaSetup.exe`). Não precisa ser administrador.
+2. No terminal (PowerShell ou o do VS Code), baixe o modelo: `ollama pull qwen3:4b`
+3. Teste: `ollama run qwen3:4b "oi, tudo bem?"`. Para sair, digite `/bye`.
+4. Deixe o Ollama aberto (ele fica perto do relógio do Windows) e abra o painel.
+
+### O que o agente faz
+
+- Usa ferramentas que leem a execução escolhida: tabela, resumo de um time, análise de um confronto, próximos jogos, ranking de chances e chance numa posição (`src/agente/`).
 - Reconhece os times pelo nome, sem acento, sem o "EC"/"FC" e por apelido (Timão, Verdão, Galo, Fogão...). A lista de apelidos fica em `src/agente/dados.py`.
 - A análise de confronto junta as chances do jogo, posição, pontos, Elo, forma recente (últimos 5 jogos) e o que cada time disputa, e gera insights só a partir desses números.
 - Elo, médias e forma vêm de `artifacts/dados.joblib`, o arquivo que o próprio pipeline salva. Se ele não existir ou for de outra temporada, a resposta sai sem esses dados.
 - Os gráficos da resposta (`src/agente/graficos.py`) são desenhados pelo painel a partir das mesmas consultas que o agente fez, então batem com o texto.
 - Se você pedir para atualizar os dados ou gerar uma previsão nova, a ferramenta `pedir_atualizacao` só abre a confirmação no fim da página. O pipeline roda apenas depois do clique em **Confirmar e rodar**.
 - As ações chamam as etapas do `pipeline.py` num processo separado (`src/agente/atualizacao.py`): dados históricos = `atualizar`; previsão = `treinar`, `simular` e `salvar`. A saída aparece na tela. Antes, confere se o `.env` tem `FOOTBALL_DATA_KEY` e `DATABASE_URL`.
-- Precisa de `ANTHROPIC_API_KEY` no `.env`. Sem ela, a aba responde perguntas comuns num modo simples, sem IA.
-- O modelo padrão é `claude-opus-5-6`. Dá para trocar com `BRASILEIRAO_IA_MODELO`. Cada pergunta gasta tokens da conta na Anthropic.
 
 ## Limites conhecidos
 
