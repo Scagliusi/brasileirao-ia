@@ -10,8 +10,10 @@ Duas ações separadas:
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
+from pathlib import Path
 
 from src.config import ARTEFATOS, RAIZ
 
@@ -62,3 +64,43 @@ def rodar_pipeline(temporada: int, ao_imprimir=None, acao: str = 'completo') -> 
         if processo.returncode != 0:
             return False, ''.join(linhas)
     return True, ''.join(linhas)
+
+
+def arquivo_times(temporada: int) -> Path:
+    """Lista de times usada pela pré-temporada quando a API ainda não tem o calendário."""
+    return RAIZ / 'src/data' / f'times_{int(temporada)}.txt'
+
+
+def ler_times(temporada: int) -> list[str]:
+    arquivo = arquivo_times(temporada)
+    if not arquivo.exists():
+        return []
+    linhas = [l.strip() for l in arquivo.read_text(encoding='utf-8').splitlines()]
+    return [l for l in linhas if l and not l.startswith('#')]
+
+
+def salvar_times(temporada: int, texto: str) -> list[str]:
+    """Grava src/data/times_<ano>.txt a partir do texto digitado no painel (um time por linha)."""
+    times = [l.strip() for l in texto.splitlines() if l.strip() and not l.strip().startswith('#')]
+    if len(times) < 2 or len(times) % 2:
+        raise ValueError(f'A lista tem {len(times)} times. Precisa de um número par (normalmente 20).')
+    repetidos = sorted({t for t in times if times.count(t) > 1})
+    if repetidos:
+        raise ValueError('Times repetidos: ' + ', '.join(repetidos) + '.')
+    arquivo_times(temporada).write_text(
+        f'# Times da Série A {int(temporada)}, um por linha, escritos como aparecem nos dados.\n'
+        + '\n'.join(times) + '\n', encoding='utf-8')
+    return times
+
+
+def explicar_falha(saida: str) -> str:
+    """Pega a mensagem do erro que parou o pipeline (última linha 'XxxError: ...')."""
+    erros = re.findall(r'^[\w.]*(?:Error|Exception): (.+)$', saida or '', flags=re.M)
+    if not erros:
+        return 'O pipeline parou sem uma mensagem de erro clara. Abra a saída abaixo para ver o que aconteceu.'
+    erro = erros[-1].strip()
+    if '403' in erro or '401' in erro:
+        return f'A API recusou o acesso ({erro}). Confira a FOOTBALL_DATA_KEY no .env.'
+    if '429' in erro:
+        return 'A API limitou as consultas por alguns minutos (plano gratuito). Espere um pouco e tente de novo.'
+    return erro

@@ -14,7 +14,8 @@ from src.config import ARTEFATOS
 from src.simulation.pre_temporada import ALPHA_ELO
 REDUCAO_ELO=round((1-ALPHA_ELO)*100)
 from src.agente.agente import responder, descricao_provedor, AJUDA
-from src.agente.atualizacao import NOMES, rodar_pipeline, verificar_requisitos
+from src.agente.atualizacao import (NOMES, explicar_falha, ler_times, rodar_pipeline, salvar_times,
+                                    verificar_requisitos)
 
 st.set_page_config(page_title='Brasileirão IA', page_icon=str(Path(__file__).with_name('bola.png')), layout='wide')
 
@@ -76,22 +77,45 @@ with st.sidebar:
     st.caption('Consulta com cache de até 60 segundos. O botão força uma nova leitura.')
     st.caption('Para atualizar os dados ou gerar uma previsão nova, vá ao fim da página.')
 
-def resultado_atualizacao():
-    """Mostra no topo o resultado da última execução do pipeline feita pelo painel."""
-    resultado=st.session_state.pop('ultima_atualizacao',None)
-    if resultado:
-        ok,saida,nome=resultado
-        (st.success if ok else st.error)(f'{nome}: concluído.' if ok else
-                                         f'{nome}: parou no meio. Os resultados anteriores continuam no banco.')
+def resultado_atualizacao(onde='topo'):
+    """Resultado da última execução do pipeline feita pelo painel, no topo e de novo no fim da página."""
+    resultado=st.session_state.get('ultima_atualizacao')
+    if not resultado:
+        return
+    ok,saida,nome=resultado
+    if ok:
+        st.success(f'{nome}: concluído.')
+    else:
+        st.error(f'{nome}: parou no meio. Nada novo foi publicado, por isso o painel continua mostrando a execução anterior.')
+        st.warning('**Motivo:** '+explicar_falha(saida))
+    if onde=='fim':
         with st.expander('Saída do pipeline'):
             st.code(saida)
+        st.session_state.pop('ultima_atualizacao',None)
 
-def secao_atualizar():
-    """Fim da página: dados históricos e previsão separados, sempre com confirmação."""
+def times_que_ficaram(temporada_anterior):
+    """Times da temporada anterior sem os 4 últimos (rebaixados), como ponto de partida da lista nova."""
+    try:
+        candidatos=execucoes()
+        candidatos=candidatos.loc[candidatos['temporada'].eq(temporada_anterior)]
+        if candidatos.empty:
+            return []
+        _,tabelas=consultar(int(candidatos['id'].max()))
+        tabela=tabelas['classificacao_atual'].sort_values('posicao')
+        times=tabela['time'].tolist()
+        return times[:-4] if len(times)>4 else times
+    except Exception:
+        return []
+
+def secao_atualizar(ultima_temporada=None,nova_sugerida=None):
+    """Fim da página: dados históricos, previsão e pré-temporada separados, sempre com confirmação."""
     st.divider()
     pedido=st.session_state.get('pedido_atualizacao')
-    with st.expander('Atualizar dados e previsão',expanded=bool(pedido)):
-        temporada=st.number_input('Temporada',min_value=2024,max_value=2100,value=2026,step=1)
+    falhou=bool(st.session_state.get('ultima_atualizacao')) and not st.session_state['ultima_atualizacao'][0]
+    with st.expander('Atualizar dados e previsão',expanded=bool(pedido) or falhou):
+        resultado_atualizacao('fim')
+        temporada=st.number_input('Temporada em andamento (ou que acabou de terminar)',min_value=2024,max_value=2100,
+                                  value=int(ultima_temporada or 2026),step=1)
         historico_col,previsao_col=st.columns(2)
         with historico_col:
             st.markdown('**Dados históricos**')
@@ -104,11 +128,34 @@ def secao_atualizar():
             st.caption('Treina o modelo com os dados históricos processados, simula 1.000 temporadas e publica no banco.')
             if st.button(NOMES['previsao'],width='stretch'):
                 st.session_state['pedido_atualizacao']=pedido={'temporada':int(temporada),'acao':'previsao'}
-            st.caption('Temporada que ainda não começou? Use a pré-temporada: parte da tabela zerada, com médias e Elo '
-                       f'do fim da temporada anterior (Elo puxado {REDUCAO_ELO}% de volta para a média). Se o calendário '
-                       'ainda não saiu na API, crie src/data/times_<ano>.txt com os 20 times.')
-            if st.button(NOMES['pre_temporada'],width='stretch'):
-                st.session_state['pedido_atualizacao']=pedido={'temporada':int(temporada),'acao':'pre_temporada'}
+        st.markdown('**Temporada que ainda não começou (pré-temporada)**')
+        st.caption('Parte da tabela zerada, com médias e Elo do fim da temporada anterior '
+                   f'(Elo puxado {REDUCAO_ELO}% de volta para a média).')
+        nova=int(st.number_input('Temporada nova',min_value=2024,max_value=2100,
+                                 value=int(nova_sugerida or (ultima_temporada or 2026)+1),step=1))
+        lista=ler_times(nova)
+        if lista:
+            st.caption(f'Lista de times de {nova}: {len(lista)} times em src/data/times_{nova}.txt. '
+                       'Ela só é usada se a API ainda não tiver o calendário.')
+        else:
+            st.info(f'Se a API ainda não tiver o calendário de {nova} (o normal antes do campeonato), a previsão precisa '
+                    f'da lista dos 20 times de {nova}. Preencha abaixo e salve.')
+        if st.toggle(f'Editar a lista de times de {nova}',value=not lista):
+            sugestao=lista or times_que_ficaram(nova-1)
+            texto='\n'.join(sugestao)
+            if not lista and sugestao:
+                texto+='\n# Acima: os times de '+str(nova-1)+' sem os 4 rebaixados. Adicione os 4 promovidos da Série B.'
+            digitado=st.text_area('Um time por linha. Linhas com # são ignoradas.',texto,height=260,key=f'lista_{nova}')
+            if st.button(f'Salvar lista de {nova}'):
+                try:
+                    salvos=salvar_times(nova,digitado)
+                    st.success(f'Lista salva em src/data/times_{nova}.txt com {len(salvos)} times.')
+                    if len(salvos)!=20:
+                        st.warning(f'O Brasileirão tem 20 times e a lista tem {len(salvos)}.')
+                except ValueError as erro:
+                    st.error(str(erro))
+        if st.button(NOMES['pre_temporada'],width='stretch'):
+            st.session_state['pedido_atualizacao']=pedido={'temporada':nova,'acao':'pre_temporada'}
         if pedido:
             confirmar_pedido(pedido)
 
@@ -180,6 +227,10 @@ if pre_temporada:
     st.info(f"**Previsão de pré-temporada {int(registro['temporada'])}.** A temporada ainda não começou: "
             'tudo aqui é previsão da IA, feita a partir do fim da temporada anterior, com o Elo puxado '
             f'{REDUCAO_ELO}% de volta para a média. A tabela atual está zerada.')
+elif jogos.empty:
+    st.info(f"**A temporada {int(registro['temporada'])} já terminou.** Não sobrou jogo para simular, então as chances "
+            'são só 100% ou 0%: é a tabela final. Para prever a próxima temporada, use "Prever temporada que não começou" '
+            'no fim da página.')
 for aviso in meta.get('avisos') or []:
     st.warning(aviso)
 a,b,c,d=st.columns(4)
@@ -438,4 +489,13 @@ with metodo:
     st.write('Calculado em (UTC):',meta.get('gerado_em'))
     st.caption('A métrica de validação não foi recalculada nesta publicação. Fica vazia em vez de reutilizar um resultado antigo.')
 
-secao_atualizar()
+def sugestoes_temporada():
+    ultima=int(historico['temporada'].max())
+    try:
+        mais_recente=json.loads(historico.iloc[0]['metadados'] or '{}')
+    except (TypeError,ValueError):
+        mais_recente={}
+    ja_pre=any('pré-temporada' in str(a) for a in mais_recente.get('avisos') or [])
+    return ultima,(ultima if ja_pre else ultima+1)
+
+secao_atualizar(*sugestoes_temporada())

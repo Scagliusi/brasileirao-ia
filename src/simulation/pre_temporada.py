@@ -121,6 +121,9 @@ def obter_calendario(temporada: int, buscar=None, pasta_dados=None) -> tuple[pd.
         jogos = padroniza_jogos(buscar(temporada), origem='api')
     except Exception as erro:  # temporada ainda não publicada, sem acesso no plano da API etc.
         jogos, motivo = None, f'a API respondeu: {erro}'
+    if jogos is not None and not jogos.empty and jogos['data'].dt.year.max() < temporada:
+        # A API pode responder com a temporada anterior enquanto a nova não foi publicada.
+        jogos, motivo = None, f'a API ainda só tem jogos de {int(jogos["data"].dt.year.max())}'
     if jogos is not None and not jogos.empty:
         if jogos['status'].eq('FINISHED').any():
             raise ValueError(f'A temporada {temporada} já começou. Use "Gerar nova previsão" (fluxo normal).')
