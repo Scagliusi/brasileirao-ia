@@ -6,8 +6,10 @@ import pandas as pd
 
 from src.agente.dados import DadosBrasileirao
 
-VERDE, AZUL, CINZA, VERMELHO, AMARELO = '#168567', '#2E6FBA', '#B8C4BF', '#C0392B', '#D4A017'
-COR_RESULTADO = {'V': VERDE, 'E': AMARELO, 'D': VERMELHO}
+# Paleta do painel: azul em destaque, âmbar para contraste e vermelho só para risco.
+AZUL, AZUL_CLARO, AZUL_ESCURO = '#1D4ED8', '#60A5FA', '#1E3A8A'
+CINZA, VERMELHO, AMBAR = '#CBD5E1', '#DC2626', '#F59E0B'
+COR_RESULTADO = {'V': AZUL, 'E': CINZA, 'D': VERMELHO}
 
 
 def grafico_jogo(jogo: dict) -> alt.Chart:
@@ -21,7 +23,7 @@ def grafico_jogo(jogo: dict) -> alt.Chart:
         x=alt.X('Chance:Q', stack='zero', axis=None, scale=alt.Scale(domain=[0, 100])),
         order='ordem:O')
     barras = base.mark_bar(height=46).encode(
-        color=alt.Color('Resultado:N', scale=alt.Scale(domain=df['Resultado'].tolist(), range=[VERDE, CINZA, AZUL]),
+        color=alt.Color('Resultado:N', scale=alt.Scale(domain=df['Resultado'].tolist(), range=[AZUL, CINZA, AMBAR]),
                         legend=alt.Legend(orient='top', title=None)),
         tooltip=['Resultado', alt.Tooltip('Chance:Q', format='.1f')])
     textos = base.mark_text(color='white', fontWeight='bold', fontSize=14).encode(
@@ -37,7 +39,7 @@ def grafico_chances(perfis: list[dict]) -> alt.Chart:
               for p in perfis for chave, nome in [('chance_titulo_pct', 'Título'), ('chance_g4_pct', 'G4'),
                                                   ('chance_g6_pct', 'G6'), ('chance_z4_pct', 'Z4')]]
     df = pd.DataFrame(linhas)
-    cores = [VERDE, AZUL][:len(perfis)]
+    cores = [AZUL, AMBAR][:len(perfis)]
     base = alt.Chart(df).encode(
         x=alt.X('Métrica:N', sort=['Título', 'G4', 'G6', 'Z4'], title=None, axis=alt.Axis(labelAngle=0)),
         xOffset='Time:N',
@@ -68,7 +70,7 @@ def grafico_forma(perfis: list[dict]) -> alt.Chart | None:
 
 def grafico_posicoes(dados: DadosBrasileirao, time: str) -> alt.Chart:
     dist = dados.posicoes.loc[dados.posicoes['time'].eq(time)].sort_values('posicao')
-    return alt.Chart(dist).mark_bar(color=VERDE, cornerRadiusEnd=3).encode(
+    return alt.Chart(dist).mark_bar(color=AZUL, cornerRadiusEnd=3).encode(
         x=alt.X('posicao:O', title='Posição final'), y=alt.Y('probabilidade:Q', title='Chance (%)'),
         tooltip=['posicao', alt.Tooltip('probabilidade:Q', format='.1f')]).properties(
         height=200, title=f'{time}: chance de terminar em cada posição')
@@ -77,7 +79,7 @@ def grafico_posicoes(dados: DadosBrasileirao, time: str) -> alt.Chart:
 def grafico_ranking(itens: list[dict]) -> alt.Chart:
     df = pd.DataFrame(itens)
     metrica = df['metrica'].iloc[0]
-    cor = VERMELHO if metrica.startswith('Z4') else VERDE
+    cor = VERMELHO if metrica.startswith('Z4') else AZUL
     base = alt.Chart(df).encode(y=alt.Y('time:N', sort='-x', title=None),
                                 x=alt.X('chance_pct:Q', title='Chance (%)', scale=alt.Scale(domain=[0, 100])))
     return (base.mark_bar(color=cor, cornerRadiusEnd=3) +

@@ -16,23 +16,29 @@ REDUCAO_ELO=round((1-ALPHA_ELO)*100)
 from src.agente.agente import responder, descricao_provedor, AJUDA
 from src.agente.atualizacao import NOMES, rodar_pipeline, verificar_requisitos
 
-st.set_page_config(page_title='Brasileirão IA', page_icon='⚽', layout='wide')
+st.set_page_config(page_title='Brasileirão IA', page_icon=str(Path(__file__).with_name('bola.png')), layout='wide')
 
-VERDE, VERMELHO, AZUL = '#168567', '#C0392B', '#2E6FBA'
+from src.agente.graficos import AZUL, AZUL_CLARO, AZUL_ESCURO, CINZA, VERMELHO, AMBAR
+
+BOLA = Path(__file__).with_name('bola.svg').read_text(encoding='utf-8')
 st.markdown(f'''<style>
 .block-container {{padding-top: 1.6rem;}}
-.hero {{background: linear-gradient(120deg, {VERDE} 0%, #0E5C47 100%); color: #fff;
-        padding: 1.2rem 1.6rem; border-radius: 14px; margin-bottom: 1rem;}}
-.hero h1 {{color: #fff; margin: 0; font-size: 2rem;}}
-.hero p {{margin: .2rem 0 0; opacity: .9;}}
-div[data-testid="stMetric"] {{background: #F1F7F4; border: 1px solid #D5E8DF;
-        border-radius: 12px; padding: .7rem 1rem;}}
-.destaque {{border-radius: 12px; padding: .8rem 1rem; border: 1px solid #E3E8E6; height: 100%;}}
-.destaque small {{text-transform: uppercase; letter-spacing: .04em; opacity: .7;}}
-.destaque b {{display: block; font-size: 1.25rem; margin-top: .15rem;}}
+.hero {{background: linear-gradient(120deg, {AZUL_ESCURO} 0%, {AZUL} 100%); color: #fff;
+        padding: 1.3rem 1.6rem; border-radius: 16px; margin-bottom: 1.2rem;
+        display: flex; align-items: center; gap: 1rem; box-shadow: 0 6px 20px rgba(30,58,138,.18);}}
+.hero h1 {{color: #fff; margin: 0; font-size: 2rem; padding: 0;}}
+.hero p {{margin: .2rem 0 0; opacity: .88;}}
+.hero svg {{flex: none; filter: drop-shadow(0 2px 4px rgba(0,0,0,.25));}}
+div[data-testid="stMetric"] {{background: #fff; border: 1px solid #E2E8F0; border-radius: 14px;
+        padding: .8rem 1rem; box-shadow: 0 1px 3px rgba(15,23,42,.06);}}
+div[data-testid="stMetricValue"] {{color: {AZUL_ESCURO}; font-weight: 700;}}
+.destaque {{background: #fff; border-radius: 14px; padding: .9rem 1.1rem; border: 1px solid #E2E8F0;
+        height: 100%; box-shadow: 0 1px 3px rgba(15,23,42,.06);}}
+.destaque small {{text-transform: uppercase; letter-spacing: .05em; color: #64748B;}}
+.destaque b {{display: block; font-size: 1.35rem; margin-top: .15rem; color: #0F172A;}}
 </style>
-<div class="hero"><h1>⚽ Brasileirão IA</h1>
-<p>Classificação real e projeções com base nos resultados disponíveis.</p></div>''', unsafe_allow_html=True)
+<div class="hero">{BOLA.replace('width="40" height="40"', 'width="52" height="52"')}<div><h1>Brasileirão IA</h1>
+<p>Classificação real e projeções com base nos resultados disponíveis.</p></div></div>''', unsafe_allow_html=True)
 
 @st.cache_data(ttl=60)
 def execucoes():
@@ -52,7 +58,7 @@ def zona(posicao):
     return ''
 
 def pintar_zona(linha):
-    cor = {'G4': 'rgba(22,133,103,.16)', 'G6': 'rgba(46,111,186,.13)', 'Z4': 'rgba(192,57,43,.14)'}.get(linha['Zona'], '')
+    cor = {'G4': 'rgba(29,78,216,.16)', 'G6': 'rgba(96,165,250,.16)', 'Z4': 'rgba(220,38,38,.12)'}.get(linha['Zona'], '')
     return [f'background-color: {cor}' if cor else '' for _ in linha]
 
 def destaque(col, titulo, valor, detalhe, cor):
@@ -185,8 +191,8 @@ lider=real.iloc[0]
 favorito=resumo.sort_values('prob_titulo',ascending=False).iloc[0]
 risco=resumo.sort_values('prob_z4',ascending=False).iloc[0]
 e,f,g=st.columns(3)
-destaque(e,'Líder hoje',lider['time'],f"{int(lider['pontos'])} pontos em {int(lider['jogos'])} jogos",VERDE)
-destaque(f,'Favorito ao título',favorito['time'],f"{pct(favorito['prob_titulo'])} de chance",AZUL)
+destaque(e,'Líder hoje',lider['time'],f"{int(lider['pontos'])} pontos em {int(lider['jogos'])} jogos",AZUL)
+destaque(f,'Favorito ao título',favorito['time'],f"{pct(favorito['prob_titulo'])} de chance",AMBAR)
 destaque(g,'Maior risco de Z4',risco['time'],f"{pct(risco['prob_z4'])} de chance",VERMELHO)
 st.write('')
 @st.cache_resource(ttl=300)
@@ -256,7 +262,7 @@ with tabela_tab:
     st.dataframe(tabela.style.apply(pintar_zona,axis=1),hide_index=True,width='stretch',height=740,
         column_config={'posicao':st.column_config.NumberColumn('#',width='small'),'time':'Time','jogos':'J',
                        'pontos':'Pts','vitorias':'V','gols_pro':'GP','gols_contra':'GC','saldo_gols':'SG'})
-    st.caption('Verde: G4 · azul: G6 · vermelho: Z4.')
+    st.caption('Azul forte: G4 · azul claro: G6 · vermelho: Z4.')
     baixar(real,'classificacao_'+str(execucao_id))
 with previsao:
     st.subheader(f"Como o modelo vê o fim da temporada {int(registro['temporada'])}")
@@ -287,7 +293,7 @@ with previsao:
         base=alt.Chart(top).encode(y=alt.Y('time:N',sort='-x',title=None),
             x=alt.X('prob_titulo:Q',title='Probabilidade (%)',scale=alt.Scale(domain=[0,100])),
             tooltip=['time',alt.Tooltip('prob_titulo:Q',format='.1f')])
-        st.altair_chart((base.mark_bar(color=VERDE,cornerRadiusEnd=4)+
+        st.altair_chart((base.mark_bar(color=AZUL,cornerRadiusEnd=4)+
                          base.mark_text(align='left',dx=4).encode(text=alt.Text('prob_titulo:Q',format='.1f')))
                         .properties(height=330),width='stretch')
     with right:
@@ -302,7 +308,7 @@ with previsao:
     st.markdown('**Chance de cada time em cada posição**')
     st.altair_chart(alt.Chart(posicoes).mark_rect().encode(
         x=alt.X('posicao:O',title='Posição'),y=alt.Y('time:N',title=None,sort=proj['time'].tolist()),
-        color=alt.Color('probabilidade:Q',scale=alt.Scale(scheme='greens',domain=[0,100]),title='%'),
+        color=alt.Color('probabilidade:Q',scale=alt.Scale(scheme='blues',domain=[0,100]),title='%'),
         tooltip=['time','posicao',alt.Tooltip('probabilidade:Q',format='.1f')]).properties(height=520),width='stretch')
     with st.expander('Ver a matriz em números'):
         st.dataframe(matriz.round(1),width='stretch')
@@ -320,7 +326,7 @@ with clubes:
     dist=posicoes.loc[posicoes['time'].eq(time)].sort_values('posicao')
     st.altair_chart(alt.Chart(dist.assign(Zona=dist['posicao'].map(lambda p: zona(p) or 'Meio'))).mark_bar(cornerRadiusEnd=3).encode(
         x=alt.X('posicao:O',title='Posição final'),y=alt.Y('probabilidade:Q',title='Probabilidade (%)'),
-        color=alt.Color('Zona:N',scale=alt.Scale(domain=['G4','G6','Meio','Z4'],range=[VERDE,AZUL,'#9AA7A1',VERMELHO]),
+        color=alt.Color('Zona:N',scale=alt.Scale(domain=['G4','G6','Meio','Z4'],range=[AZUL,AZUL_CLARO,CINZA,VERMELHO]),
                         legend=alt.Legend(orient='top',title=None)),
         tooltip=['posicao',alt.Tooltip('probabilidade:Q',format='.1f')]),width='stretch')
     st.subheader('Partidas restantes do time')
@@ -335,7 +341,7 @@ def jogos_reais():
 REAL,IA='✅ Real','🤖 Previsão IA'
 
 def pintar_tipo(linha):
-    return ['background-color: rgba(46,111,186,.10)' if linha['Tipo']==IA else '' for _ in linha]
+    return ['background-color: rgba(245,158,11,.13)' if linha['Tipo']==IA else '' for _ in linha]
 
 with confrontos:
     st.subheader('Jogos da temporada')
@@ -399,7 +405,7 @@ with confrontos:
             grafico['Resultado']=grafico['Resultado'].map({'prob_h':'Mandante','prob_d':'Empate','prob_a':'Visitante'})
             st.altair_chart(alt.Chart(grafico).mark_bar().encode(
                 y=alt.Y('Jogo:N',sort=None,title=None),x=alt.X('Chance:Q',stack='normalize',title=None,axis=alt.Axis(format='%')),
-                color=alt.Color('Resultado:N',scale=alt.Scale(domain=['Mandante','Empate','Visitante'],range=[VERDE,'#B8C4BF',AZUL]),
+                color=alt.Color('Resultado:N',scale=alt.Scale(domain=['Mandante','Empate','Visitante'],range=[AZUL,CINZA,AMBAR]),
                                 legend=alt.Legend(orient='top',title=None)),
                 order=alt.Order('Resultado:N',sort='descending'),
                 tooltip=['Jogo','Resultado',alt.Tooltip('Chance:Q',format='.1f')]).properties(height=28*grafico['Jogo'].nunique()+40),width='stretch')
