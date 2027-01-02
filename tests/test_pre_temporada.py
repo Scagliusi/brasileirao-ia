@@ -114,7 +114,7 @@ class PainelPreTemporadaTests(unittest.TestCase):
         hist['metadados'] = json.dumps({'avisos': ['Previsão de pré-temporada: 2027 ainda não começou.']})
         with patch('src.data.persistencia.listar_execucoes', return_value=hist), \
              patch('src.data.persistencia.ler_resultados', return_value=(2, tabelas)), \
-             patch.dict('os.environ', {'FOOTBALL_DATA_KEY': 'x', 'DATABASE_URL': 'sqlite://', 'ANTHROPIC_API_KEY': ''}), \
+             patch.dict('os.environ', {'FOOTBALL_DATA_KEY': 'x', 'DATABASE_URL': 'sqlite://', 'ANTHROPIC_API_KEY': '', 'BRASILEIRAO_IA_PROVEDOR': 'simples'}), \
              patch('src.agente.atualizacao.rodar_pipeline', return_value=(True, 'ok')) as rodar:
             app = AppTest.from_file(str(APP), default_timeout=20).run()
             self.assertIn('Previsão de pré-temporada 2027', ' '.join(i.value for i in app.info))
