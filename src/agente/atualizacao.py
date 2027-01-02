@@ -3,6 +3,8 @@
 Duas ações separadas:
 - historico: busca os jogos na API, trata e calcula features e estados (`pipeline.py atualizar`).
 - previsao: treina, simula a temporada e publica no banco (`treinar`, `simular`, `salvar`).
+- pre_temporada: prevê uma temporada que ainda não começou, a partir do fim da anterior
+  (`pre-temporada`, `treinar`, `simular`, `salvar`).
 `completo` faz as duas, igual ao atualizar_resultados.cmd.
 """
 from __future__ import annotations
@@ -19,9 +21,10 @@ ACOES = {
     'historico': ['atualizar'],
     'previsao': ['treinar', 'simular', 'salvar'],
     'completo': ['completo'],
+    'pre_temporada': ['pre-temporada', 'treinar', 'simular', 'salvar'],
 }
 NOMES = {'historico': 'Atualizar dados históricos', 'previsao': 'Gerar nova previsão',
-         'completo': 'Atualizar tudo'}
+         'completo': 'Atualizar tudo', 'pre_temporada': 'Prever temporada que não começou'}
 
 
 def comando(temporada: int, etapa: str = 'completo', simulacoes: int = SIMULACOES, seed: int = SEED) -> list[str]:
@@ -32,7 +35,7 @@ def comando(temporada: int, etapa: str = 'completo', simulacoes: int = SIMULACOE
 def verificar_requisitos(acao: str = 'completo') -> list[str]:
     """O que falta para a ação funcionar. Lista vazia quando está tudo certo."""
     faltando = []
-    if acao in ('historico', 'completo'):
+    if acao in ('historico', 'completo', 'pre_temporada'):
         if not os.getenv('FOOTBALL_DATA_KEY'):
             faltando.append('Falta FOOTBALL_DATA_KEY no .env (chave da API football-data.org).')
         if not (RAIZ / 'src/data/brasileirao_historico.csv').exists():

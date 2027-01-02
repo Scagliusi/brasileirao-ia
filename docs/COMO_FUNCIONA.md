@@ -7,6 +7,7 @@ Cada etapa pode rodar sozinha (`python pipeline.py <etapa>`):
 | Etapa | O que faz |
 |---|---|
 | `atualizar` | Lê o CSV histórico e a API, padroniza nomes e datas, calcula as features e o estado atual de cada time |
+| `pre-temporada` | Prepara uma temporada que ainda não começou a partir do fim da anterior (veja abaixo) |
 | `treinar` | Treina a regressão logística. Se os dados e o código não mudaram, reaproveita o modelo salvo |
 | `simular` | Roda o Monte Carlo a partir da tabela real e calcula as chances de cada jogo restante |
 | `salvar` | Grava tudo no PostgreSQL numa única transação |
@@ -30,6 +31,19 @@ Publicar a mesma execução duas vezes devolve o mesmo ID, sem duplicar linhas. 
 - Depois de cada jogo, atualizo pontos, médias e Elo, como aconteceria de verdade.
 - A simulação em lote (`src/simulation/lote.py`) roda todas as temporadas ao mesmo tempo com NumPy, com as mesmas fórmulas da versão original (`monte_carlo.py`). Com uma temporada só, as duas dão o mesmo resultado.
 - A seed torna o resultado reproduzível para a mesma quantidade de simulações.
+
+## Pré-temporada (temporada que ainda não começou)
+
+O fluxo normal simula o resto de uma temporada em andamento, a partir da tabela real. Antes do primeiro jogo não há tabela, então `python pipeline.py pre-temporada --temporada 2027` monta o ponto de partida assim:
+
+- tabela zerada para os 20 times da temporada nova;
+- médias recentes (EWM) e Elo como terminaram na temporada anterior;
+- Elo puxado 25% de volta para 1500, a mesma regra de virada de temporada do `calcula_elo_atual` (alpha 0,75);
+- times que subiram da Série B começam com a média dos 4 rebaixados da temporada anterior.
+
+O calendário vem da API quando já tiver saído. Se ainda não saiu, crie `src/data/times_2027.txt` com os 20 times, um por linha, escritos como aparecem nos dados (ex.: `EC Bahia`). Aí os jogos são montados em turno e returno com datas fictícias.
+
+Depois disso, `treinar`, `simular` e `salvar` funcionam igual. O painel mostra um aviso de pré-temporada em todas as telas dessa execução. No painel, o botão fica no fim da página: **Prever temporada que não começou**.
 
 ## Painel
 
