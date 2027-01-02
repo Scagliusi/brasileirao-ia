@@ -303,3 +303,13 @@ def carregar_extras(pasta, temporada: int | None = None) -> dict | None:
     jogos = dados['df_completo']
     return {'estado': dados['estado_inicial'],
             'jogos': jogos.loc[jogos['ano_campeonato'].eq(dados['temporada'])]}
+
+
+def carregar_jogos_reais(pasta) -> pd.DataFrame | None:
+    """Todos os jogos já realizados (CSV + API) que o pipeline salvou em artifacts/dados.joblib."""
+    from pathlib import Path
+    caminho = Path(pasta) / 'dados.joblib'
+    if not caminho.exists():
+        return None
+    import joblib
+    return joblib.load(caminho)['df_completo']

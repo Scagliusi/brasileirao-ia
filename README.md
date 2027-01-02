@@ -9,7 +9,7 @@ Projeto pessoal para prever o Campeonato Brasileiro. Comecei num notebook, trata
 3. **Modelo:** regressão logística que dá a chance de vitória do mandante, empate ou vitória do visitante.
 4. **Monte Carlo:** simulo o resto da temporada 1.000 vezes, jogo a jogo, atualizando tabela, médias e Elo depois de cada placar.
 5. **Painel:** os resultados vão para o PostgreSQL e o Streamlit mostra a tabela, as chances de título, G4, G6 e Z4 e as previsões de cada jogo.
-6. **Pergunte à IA:** uma aba onde dá para perguntar em português, do jeito que se fala ("quais as chances do Timão empatar contra o Verdão?"). Um agente com o Claude acha os times, busca os números no banco e responde com insights e gráficos.
+6. **Converse com a IA:** uma barra fixa no rodapé do painel onde dá para perguntar em português, do jeito que se fala ("quais as chances do Timão empatar contra o Verdão?"). Um agente com o Claude acha os times, busca os números no banco e responde com insights e gráficos.
 
 ## Como rodar (Windows)
 
@@ -19,7 +19,7 @@ Você precisa do Python 3.11 ou mais novo e de um PostgreSQL rodando.
 2. Dê dois cliques em `atualizar_resultados.cmd` para buscar os jogos, treinar, simular e salvar no banco.
 3. Dê dois cliques em `abrir_app.cmd` para abrir o painel no navegador.
 
-Também dá para atualizar pelo painel: botão **Atualizar dados** na barra lateral, ou pedindo "atualiza os dados" na aba Pergunte à IA. Nos dois casos aparece um botão de confirmação antes de rodar.
+Também dá para atualizar pelo painel, no fim da página, em **Atualizar dados e previsão**. São duas ações separadas: **Atualizar dados históricos** (busca os jogos já realizados e recalcula as features) e **Gerar nova previsão** (treina, simula e publica). As duas pedem confirmação antes de rodar.
 
 Os arquivos `.cmd` são atalhos do Windows: cada um roda os comandos de terminal por você. Na primeira vez eles criam o ambiente virtual (`.venv`) e instalam o `requirements.txt`.
 
@@ -40,7 +40,7 @@ src/data/                   leitura do CSV e da API, banco de dados e o notebook
 src/features/               Elo e médias recentes
 src/models/                 treino da regressão logística
 src/simulation/             estado atual dos times e Monte Carlo
-src/agente/                 agente de IA da aba Pergunte à IA
+src/agente/                 agente de IA da conversa no painel
 tests/                      testes com dados de exemplo
 ```
 

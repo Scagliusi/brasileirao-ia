@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from dataclasses import dataclass, field
 
 from src.agente.dados import DadosBrasileirao, normalizar, pct
@@ -27,7 +28,7 @@ Formato da resposta (o painel desenha os gráficos sozinho, logo abaixo do seu t
 - Depois, de 2 a 4 tópicos curtos de insight: quem é favorito, posição e pontos, Elo, forma recente (V/E/D) e o que cada time disputa (título, G4, Z4). Use só números que as ferramentas devolveram.
 - Use vírgula como separador decimal. Sem tabelas em markdown.
 - G4 e G6 são posições na tabela, não garantia de vaga. Você não faz nem recomenda apostas.
-- Se o usuário pedir para atualizar os dados, use pedir_atualizacao e diga que ele precisa clicar em "Atualizar agora" no topo da tela. Se faltar algo, explique o que falta.
+- Se o usuário pedir para atualizar os dados ou gerar previsão nova, use pedir_atualizacao com a ação certa e diga que ele precisa confirmar no fim da página. Se faltar algo, explique o que falta.
 - Se a pergunta não for sobre o campeonato, diga em uma linha que você só responde sobre o Brasileirão deste painel."""
 
 
@@ -44,6 +45,7 @@ class RespostaAgente:
     passos: list[Passo] = field(default_factory=list)
     via_ia: bool = True
     pede_atualizacao: int | None = None  # temporada que o usuário quer atualizar
+    acao: str = 'completo'  # historico, previsao ou completo
 
 
 def tem_chave(chave: str | None = None) -> bool:
@@ -54,15 +56,16 @@ def _json(obj) -> str:
     return json.dumps(obj, ensure_ascii=False, default=str)
 
 
-def pedido_de_atualizacao(dados: DadosBrasileirao, temporada: int | None) -> dict:
-    from src.agente.atualizacao import verificar_requisitos
+def pedido_de_atualizacao(dados: DadosBrasileirao, temporada: int | None, acao: str = 'completo') -> dict:
+    from src.agente.atualizacao import ACOES, verificar_requisitos
+    acao = acao if acao in ACOES else 'completo'
     temporada = int(temporada or dados.meta.get('temporada') or 2026)
-    faltando = verificar_requisitos()
+    faltando = verificar_requisitos(acao)
     if faltando:
-        return {'status': 'impossivel', 'temporada': temporada, 'faltando': faltando}
-    return {'status': 'aguardando_confirmacao', 'temporada': temporada,
-            'mensagem': 'O painel mostrou um botão para o usuário confirmar. Nada roda sem o clique dele. '
-                        'Leva alguns minutos: busca a API, trata, treina, simula e grava no banco.'}
+        return {'status': 'impossivel', 'temporada': temporada, 'acao': acao, 'faltando': faltando}
+    return {'status': 'aguardando_confirmacao', 'temporada': temporada, 'acao': acao,
+            'mensagem': 'O painel mostrou um botão de confirmação no fim da página. Nada roda sem o clique do usuário. '
+                        'Leva alguns minutos.'}
 
 
 def criar_ferramentas(dados: DadosBrasileirao, passos: list[Passo]):
@@ -158,17 +161,17 @@ def criar_ferramentas(dados: DadosBrasileirao, passos: list[Passo]):
                          lambda: dados.chance_na_posicao(time, posicao))
 
     @beta_tool
-    def pedir_atualizacao(temporada: int = 0) -> str:
-        """Pede para atualizar os dados: buscar jogos novos na API, treinar, simular e publicar.
+    def pedir_atualizacao(temporada: int = 0, acao: str = 'completo') -> str:
+        """Pede para rodar o pipeline. Não executa nada sozinha: mostra um botão de confirmação no fim da página.
 
-        Use quando o usuário pedir para atualizar, recarregar ou rodar o programa de novo.
-        Não executa nada sozinha: mostra um botão de confirmação no painel.
+        Use quando o usuário pedir para atualizar os dados, gerar uma previsão nova ou rodar o programa de novo.
 
         Args:
             temporada: Ano do campeonato (ex.: 2027). Use 0 para a temporada da execução atual.
+            acao: "historico" (buscar jogos já realizados na API e tratar), "previsao" (treinar, simular e publicar) ou "completo" (os dois).
         """
-        return registrar('pedir_atualizacao', {'temporada': temporada},
-                         lambda: pedido_de_atualizacao(dados, temporada or None))
+        return registrar('pedir_atualizacao', {'temporada': temporada, 'acao': acao},
+                         lambda: pedido_de_atualizacao(dados, temporada or None, acao))
 
     return [ver_contexto, ver_tabela, resumo_do_time, analisar_confronto, prever_jogo,
             proximos_jogos, ranking_de_chances, chance_em_posicao, pedir_atualizacao]
@@ -214,12 +217,14 @@ def responder(pergunta: str, dados: DadosBrasileirao, historico: list[dict] | No
     if final.stop_reason == 'max_tokens':
         texto += '\n\n_(resposta cortada por tamanho)_'
     pedido = next((p for p in passos if p.ferramenta == 'pedir_atualizacao' and p.ok), None)
-    temporada = None
+    temporada, acao = None, 'completo'
     if pedido:
-        resultado = pedido_de_atualizacao(dados, pedido.argumentos.get('temporada') or None)
-        temporada = resultado['temporada'] if resultado['status'] == 'aguardando_confirmacao' else None
+        resultado = pedido_de_atualizacao(dados, pedido.argumentos.get('temporada') or None,
+                                          pedido.argumentos.get('acao', 'completo'))
+        if resultado['status'] == 'aguardando_confirmacao':
+            temporada, acao = resultado['temporada'], resultado['acao']
     return RespostaAgente(texto or 'Não encontrei uma resposta. Tente perguntar de outro jeito.', passos,
-                          pede_atualizacao=temporada)
+                          pede_atualizacao=temporada, acao=acao)
 
 
 def _aviso(motivo: str, pergunta: str, dados: DadosBrasileirao) -> RespostaAgente:
@@ -274,16 +279,20 @@ def responder_offline(pergunta: str, dados: DadosBrasileirao) -> RespostaAgente:
         linhas = [f"{i}. {r['time']}: {_pct(r['chance_pct'])}" for i, r in enumerate(dados.ranking(metrica, 5), 1)]
         return f'**{titulo}** (segundo o modelo)\n' + '\n'.join(linhas)
 
-    if any(p in texto for p in ('atualiz', 'rodar de novo', 'roda de novo', 'rodar o programa', 'dados novos')):
+    if re.search(r'\batualiz(a|ar|e|em)\b', texto) or any(p in texto for p in ('rodar de novo', 'roda de novo', 'rodar o programa', 'dados novos',
+                                'nova previsao', 'gerar previsao', 'gera a previsao', 'simular de novo')):
         ano = next((int(a) for a in texto.split() if a.isdigit() and len(a) == 4), None)
-        passos.append(Passo('pedir_atualizacao', {'temporada': ano or 0}))
-        pedido = pedido_de_atualizacao(dados, ano)
+        acao = ('previsao' if 'previs' in texto or 'simul' in texto
+                else 'historico' if 'historic' in texto else 'completo')
+        passos.append(Passo('pedir_atualizacao', {'temporada': ano or 0, 'acao': acao}))
+        pedido = pedido_de_atualizacao(dados, ano, acao)
         if pedido['status'] == 'impossivel':
-            return RespostaAgente('Não dá para atualizar ainda:\n' + '\n'.join(f'- {f}' for f in pedido['faltando']),
+            return RespostaAgente('Não dá para rodar ainda:\n' + '\n'.join(f'- {f}' for f in pedido['faltando']),
                                   passos, via_ia=False)
-        return RespostaAgente(f"Posso atualizar a temporada {pedido['temporada']}. Confirme no botão "
-                              '**Atualizar agora**, no topo da tela. Leva alguns minutos.',
-                              passos, via_ia=False, pede_atualizacao=pedido['temporada'])
+        from src.agente.atualizacao import NOMES
+        return RespostaAgente(f"Preparei **{NOMES[acao]}** para a temporada {pedido['temporada']}. Confirme no fim "
+                              'da página, em "Atualizar dados e previsão". Leva alguns minutos.',
+                              passos, via_ia=False, pede_atualizacao=pedido['temporada'], acao=acao)
     fora = dados.citados_fora(pergunta)
     aviso_fora = (f"_{', '.join(f.title() for f in fora)} não está no campeonato desta execução._\n\n" if fora else '')
     if len(times) >= 2:

@@ -8,11 +8,11 @@ import altair as alt
 import streamlit as st
 from scipy.optimize import linear_sum_assignment
 from src.data.persistencia import listar_execucoes, ler_resultados
-from src.agente.dados import DadosBrasileirao, carregar_extras, pct
+from src.agente.dados import DadosBrasileirao, carregar_extras, carregar_jogos_reais, pct
 from src.agente.graficos import graficos_para
 from src.config import ARTEFATOS
 from src.agente.agente import responder, tem_chave, AJUDA
-from src.agente.atualizacao import rodar_pipeline, verificar_requisitos
+from src.agente.atualizacao import NOMES, rodar_pipeline, verificar_requisitos
 
 st.set_page_config(page_title='Brasileirão IA', page_icon='⚽', layout='wide')
 
@@ -66,55 +66,73 @@ with st.sidebar:
     if st.button('Recarregar resultados', width='stretch'):
         st.cache_data.clear()
     st.caption('Consulta com cache de até 60 segundos. O botão força uma nova leitura.')
-    st.header('Atualizar dados')
-    temporada_nova=st.number_input('Temporada',min_value=2024,max_value=2100,value=2026,step=1)
-    if st.button('Atualizar dados',width='stretch'):
-        st.session_state['pedido_atualizacao']=int(temporada_nova)
-    st.caption('Busca jogos novos na API, treina, simula e publica. Pede confirmação antes.')
+    st.caption('Para atualizar os dados ou gerar uma previsão nova, vá ao fim da página.')
 
-def painel_atualizacao():
-    """Confirmação e execução do pipeline completo, pedido pela barra lateral ou pelo agente."""
+def resultado_atualizacao():
+    """Mostra no topo o resultado da última execução do pipeline feita pelo painel."""
     resultado=st.session_state.pop('ultima_atualizacao',None)
     if resultado:
-        ok,saida=resultado
-        (st.success if ok else st.error)('Dados atualizados e publicados.' if ok else
-                                         'A atualização parou. Os resultados anteriores continuam no banco.')
+        ok,saida,nome=resultado
+        (st.success if ok else st.error)(f'{nome}: concluído.' if ok else
+                                         f'{nome}: parou no meio. Os resultados anteriores continuam no banco.')
         with st.expander('Saída do pipeline'):
             st.code(saida)
-    temporada=st.session_state.get('pedido_atualizacao')
-    if not temporada:
-        return
+
+def secao_atualizar():
+    """Fim da página: dados históricos e previsão separados, sempre com confirmação."""
+    st.divider()
+    pedido=st.session_state.get('pedido_atualizacao')
+    with st.expander('Atualizar dados e previsão',expanded=bool(pedido)):
+        temporada=st.number_input('Temporada',min_value=2024,max_value=2100,value=2026,step=1)
+        historico_col,previsao_col=st.columns(2)
+        with historico_col:
+            st.markdown('**Dados históricos**')
+            st.caption('Busca na API os jogos já realizados, trata e recalcula features, Elo e médias. '
+                       'Não muda o painel até você gerar a previsão.')
+            if st.button(NOMES['historico'],width='stretch'):
+                st.session_state['pedido_atualizacao']=pedido={'temporada':int(temporada),'acao':'historico'}
+        with previsao_col:
+            st.markdown('**Previsão da temporada**')
+            st.caption('Treina o modelo com os dados históricos processados, simula 1.000 temporadas e publica no banco.')
+            if st.button(NOMES['previsao'],width='stretch'):
+                st.session_state['pedido_atualizacao']=pedido={'temporada':int(temporada),'acao':'previsao'}
+        if pedido:
+            confirmar_pedido(pedido)
+
+def confirmar_pedido(pedido):
+    acao,temporada=pedido['acao'],pedido['temporada']
     with st.container(border=True):
-        st.markdown(f'**Atualizar os dados da temporada {temporada}?**')
-        st.caption('Busca os jogos na API, trata, treina, simula 1.000 temporadas e grava no PostgreSQL. '
-                   'Leva alguns minutos; deixe esta página aberta.')
-        faltando=verificar_requisitos()
+        st.markdown(f"**{NOMES[acao]} · temporada {temporada}?**")
+        st.caption('Leva alguns minutos; deixe esta página aberta.')
+        faltando=verificar_requisitos(acao)
         for item in faltando:
             st.error(item)
         confirmar,cancelar=st.columns(2)
         if cancelar.button('Cancelar',width='stretch'):
             st.session_state.pop('pedido_atualizacao',None)
             st.rerun()
-        if confirmar.button('Atualizar agora',type='primary',width='stretch',disabled=bool(faltando)):
+        if confirmar.button('Confirmar e rodar',type='primary',width='stretch',disabled=bool(faltando)):
             with st.status('Rodando o pipeline...',expanded=True) as status:
                 saida=st.empty()
-                ok,texto=rodar_pipeline(temporada,lambda parcial: saida.code(parcial))
-                status.update(label='Concluído' if ok else 'A atualização parou',state='complete' if ok else 'error')
+                ok,texto=rodar_pipeline(temporada,lambda parcial: saida.code(parcial),acao)
+                status.update(label='Concluído' if ok else 'Parou no meio',state='complete' if ok else 'error')
             st.session_state.pop('pedido_atualizacao',None)
-            st.session_state['ultima_atualizacao']=(ok,texto[-6000:])
+            st.session_state['ultima_atualizacao']=(ok,texto[-6000:],NOMES[acao])
             st.cache_data.clear()
             st.rerun()
 
-painel_atualizacao()
+resultado_atualizacao()
 try:
     historico=execucoes()
 except Exception:
     st.error('Não foi possível consultar o PostgreSQL. Confira se o serviço está ligado e a configuração DATABASE_URL no .env.')
     st.info('Na primeira utilização, execute atualizar_resultados.cmd na pasta do projeto.')
+    secao_atualizar()
     st.stop()
 if historico.empty:
     st.info('Ainda não há uma execução completa publicada. Execute atualizar_resultados.cmd.')
     st.caption('Execuções antigas incompletas permanecem no banco, mas não aparecem como uma projeção completa.')
+    secao_atualizar()
     st.stop()
 
 def rotulo(identificador):
@@ -159,19 +177,100 @@ destaque(e,'Líder hoje',lider['time'],f"{int(lider['pontos'])} pontos em {int(l
 destaque(f,'Favorito ao título',favorito['time'],f"{pct(favorito['prob_titulo'])} de chance",AZUL)
 destaque(g,'Maior risco de Z4',risco['time'],f"{pct(risco['prob_z4'])} de chance",VERMELHO)
 st.write('')
-visao,clubes,distribuicao,confrontos,pergunte,metodo=st.tabs(['Campeonato','Meu time','Posições','Próximos jogos','Pergunte à IA','Como foi calculado'])
-with visao:
+@st.cache_resource(ttl=300)
+def extras_pipeline(temporada):
+    """Elo, médias e jogos do último pipeline (artifacts/dados.joblib), se existir e for da mesma temporada."""
+    try:
+        return carregar_extras(ARTEFATOS,temporada)
+    except Exception:
+        return None
+
+def chave_api():
+    try:
+        return st.secrets.get('ANTHROPIC_API_KEY')
+    except Exception:  # sem arquivo secrets.toml
+        return None
+
+
+# ---------- conversa com o agente: barra fixa no rodapé, respostas logo abaixo dos destaques ----------
+st.subheader('Converse com a IA')
+dados=DadosBrasileirao(real,resumo,posicoes,jogos,
+                       {**meta,'temporada':int(registro['temporada']),'num_simulacoes':int(registro['num_simulacoes'])},
+                       extras=extras_pipeline(int(registro['temporada'])))
+chave=chave_api()
+conversa=st.session_state.setdefault('conversa',{}).setdefault(execucao_id,[])
+pergunta=st.chat_input('Pergunte sobre um time ou jogo. Ex.: quais as chances do Timão empatar contra o Verdão?')
+if tem_chave(chave):
+    st.caption('Digite na barra lá embaixo. O agente usa o Claude e consulta só os resultados desta execução.')
+else:
+    st.caption('Digite na barra lá embaixo. Modo simples: sem ANTHROPIC_API_KEY no .env, respondo perguntas comuns sem IA.')
+if pergunta:
+    conversa.append({'role':'user','content':pergunta})
+    with st.spinner('Consultando os resultados...'):
+        anteriores=[{'role':m['role'],'content':m['content']} for m in conversa[:-1]][-10:]
+        resposta=responder(pergunta,dados,anteriores,chave=chave)
+    conversa.append({'role':'assistant','content':resposta.texto,
+                     'passos':[(p.ferramenta,p.argumentos,p.ok) for p in resposta.passos],'via_ia':resposta.via_ia})
+    if resposta.pede_atualizacao:
+        st.session_state['pedido_atualizacao']={'temporada':resposta.pede_atualizacao,'acao':resposta.acao}
+        st.rerun()
+if not conversa:
+    with st.expander('Exemplos de perguntas'):
+        st.markdown(AJUDA)
+else:
+    def mostrar(m):
+        with st.chat_message(m['role']):
+            st.markdown(m['content'])
+            if m['role']=='assistant' and m.get('passos'):
+                for grafico in graficos_para(m['passos'],dados):
+                    st.altair_chart(grafico,width='stretch')
+            if m.get('passos'):
+                with st.expander(('O que o agente consultou' if m.get('via_ia') else 'O que o modo simples consultou')):
+                    for nome,args,ok in m['passos']:
+                        st.markdown(f"- `{nome}({', '.join(f'{k}={v!r}' for k,v in args.items())})`" + ('' if ok else ' (não encontrou)'))
+    inicio=max(0,len(conversa)-2)  # a última pergunta e resposta ficam à vista
+    if inicio:
+        with st.expander(f'Conversa anterior ({inicio//2} perguntas)'):
+            for m in conversa[:inicio]:
+                mostrar(m)
+    for m in conversa[inicio:]:
+        mostrar(m)
+    if st.button('Limpar conversa'):
+        conversa.clear()
+        st.rerun()
+st.write('')
+
+tabela_tab,previsao,clubes,confrontos,metodo=st.tabs(['Classificação','Previsão do modelo','Meu time','Jogos da temporada','Como foi calculado'])
+with tabela_tab:
+    st.subheader('Classificação atual')
+    tabela=real.assign(Zona=real['posicao'].map(zona))
+    st.dataframe(tabela.style.apply(pintar_zona,axis=1),hide_index=True,width='stretch',height=740,
+        column_config={'posicao':st.column_config.NumberColumn('#',width='small'),'time':'Time','jogos':'J',
+                       'pontos':'Pts','vitorias':'V','gols_pro':'GP','gols_contra':'GC','saldo_gols':'SG'})
+    st.caption('Verde: G4 · azul: G6 · vermelho: Z4.')
+    baixar(real,'classificacao_'+str(execucao_id))
+with previsao:
+    st.subheader(f"Como o modelo vê o fim da temporada {int(registro['temporada'])}")
+    st.caption(f"{int(registro['num_simulacoes'])} temporadas simuladas a partir da tabela real, jogo a jogo, "
+               'com a regressão logística e o Monte Carlo do projeto. Percentuais de 0 a 100.')
+    matriz=posicoes.pivot(index='time',columns='posicao',values='probabilidade').sort_index(axis=1)
+    linhas,colunas=linear_sum_assignment(-matriz.to_numpy(dtype=float))
+    proj=pd.DataFrame({'Posição':matriz.columns[colunas],'time':matriz.index[linhas],
+                      'Chance nessa posição':matriz.to_numpy()[linhas,colunas]}).sort_values('Posição')
+    proj=proj.merge(resumo,on='time',how='left').merge(real[['time','pontos']],on='time',how='left')
+    proj=proj.assign(Zona=proj['Posição'].map(zona))
+    st.markdown('**Tabela final prevista**')
+    st.dataframe(proj.style.apply(pintar_zona,axis=1),hide_index=True,width='stretch',height=740,
+        column_order=['Posição','time','pontos','Chance nessa posição','prob_titulo','prob_g4','prob_g6','prob_z4','posicao_media'],
+        column_config={'Posição':st.column_config.NumberColumn('#',width='small'),'time':'Time','pontos':'Pts hoje',
+                       'Chance nessa posição':st.column_config.NumberColumn('Chance na posição',format='%.1f%%'),
+                       'posicao_media':st.column_config.NumberColumn('Posição média',format='%.1f'),**PROB})
+    st.caption('Cada time recebe uma posição diferente, escolhida para maximizar a soma das chances individuais. '
+               'Não é a chance da tabela inteira acontecer. G4 e G6 são posições, não garantia de vaga.')
+    baixar(resumo,'times_'+str(execucao_id))
     left,right=st.columns(2)
     with left:
-        st.subheader('Classificação atual')
-        tabela=real.assign(Zona=real['posicao'].map(zona))
-        st.dataframe(tabela.style.apply(pintar_zona,axis=1),hide_index=True,width='stretch',height=740,
-            column_config={'posicao':st.column_config.NumberColumn('#',width='small'),'time':'Time','jogos':'J',
-                           'pontos':'Pts','vitorias':'V','gols_pro':'GP','gols_contra':'GC','saldo_gols':'SG'})
-        st.caption('Verde: G4 · azul: G6 · vermelho: Z4.')
-        baixar(real,'classificacao_'+str(execucao_id))
-    with right:
-        st.subheader('Chance de título')
+        st.markdown('**Chance de título**')
         top=resumo.sort_values('prob_titulo',ascending=False).head(10)
         base=alt.Chart(top).encode(y=alt.Y('time:N',sort='-x',title=None),
             x=alt.X('prob_titulo:Q',title='Probabilidade (%)',scale=alt.Scale(domain=[0,100])),
@@ -179,19 +278,23 @@ with visao:
         st.altair_chart((base.mark_bar(color=VERDE,cornerRadiusEnd=4)+
                          base.mark_text(align='left',dx=4).encode(text=alt.Text('prob_titulo:Q',format='.1f')))
                         .properties(height=330),width='stretch')
-        st.subheader('Risco de Z4')
-        z4=resumo.sort_values('prob_z4',ascending=False).head(6)
+    with right:
+        st.markdown('**Risco de Z4**')
+        z4=resumo.sort_values('prob_z4',ascending=False).head(10)
         base=alt.Chart(z4).encode(y=alt.Y('time:N',sort='-x',title=None),
             x=alt.X('prob_z4:Q',title='Probabilidade (%)',scale=alt.Scale(domain=[0,100])),
             tooltip=['time',alt.Tooltip('prob_z4:Q',format='.1f')])
         st.altair_chart((base.mark_bar(color=VERMELHO,cornerRadiusEnd=4)+
                          base.mark_text(align='left',dx=4).encode(text=alt.Text('prob_z4:Q',format='.1f')))
-                        .properties(height=220),width='stretch')
-    st.subheader('Probabilidades por time')
-    st.caption('Percentuais de 0 a 100. G4 e G6 são posições na tabela, não garantias de vagas em competições continentais.')
-    st.dataframe(resumo.sort_values('prob_titulo',ascending=False),hide_index=True,width='stretch',
-        column_config={'time':'Time','posicao_media':st.column_config.NumberColumn('Posição média',format='%.1f'),**PROB})
-    baixar(resumo,'times_'+str(execucao_id))
+                        .properties(height=330),width='stretch')
+    st.markdown('**Chance de cada time em cada posição**')
+    st.altair_chart(alt.Chart(posicoes).mark_rect().encode(
+        x=alt.X('posicao:O',title='Posição'),y=alt.Y('time:N',title=None,sort=proj['time'].tolist()),
+        color=alt.Color('probabilidade:Q',scale=alt.Scale(scheme='greens',domain=[0,100]),title='%'),
+        tooltip=['time','posicao',alt.Tooltip('probabilidade:Q',format='.1f')]).properties(height=520),width='stretch')
+    with st.expander('Ver a matriz em números'):
+        st.dataframe(matriz.round(1),width='stretch')
+    baixar(posicoes,'posicoes_'+str(execucao_id))
 with clubes:
     time=st.selectbox('Escolha seu time',sorted(real['time'].tolist()))
     r=resumo.loc[resumo['time'].eq(time)].iloc[0]
@@ -210,38 +313,76 @@ with clubes:
         tooltip=['posicao',alt.Tooltip('probabilidade:Q',format='.1f')]),width='stretch')
     st.subheader('Partidas restantes do time')
     st.dataframe(jogos.loc[jogos['mandante'].eq(time)|jogos['visitante'].eq(time)].sort_values(['rodada','data_jogo']),hide_index=True,width='stretch')
-with distribuicao:
-    st.subheader('Chance em cada posição')
-    matriz=posicoes.pivot(index='time',columns='posicao',values='probabilidade').sort_index(axis=1)
-    st.altair_chart(alt.Chart(posicoes).mark_rect().encode(
-        x=alt.X('posicao:O',title='Posição'),y=alt.Y('time:N',title=None),
-        color=alt.Color('probabilidade:Q',scale=alt.Scale(scheme='greens',domain=[0,100]),title='%'),
-        tooltip=['time','posicao',alt.Tooltip('probabilidade:Q',format='.1f')]).properties(height=520),width='stretch')
-    st.dataframe(matriz.round(1),width='stretch')
-    baixar(posicoes,'posicoes_'+str(execucao_id))
-    st.subheader('Projeção com posições distintas')
-    st.caption('Maximiza a soma das probabilidades individuais ao atribuir uma posição a cada time. Não é uma probabilidade conjunta da tabela inteira.')
-    linhas,colunas=linear_sum_assignment(-matriz.to_numpy(dtype=float))
-    proj=pd.DataFrame({'Posição':matriz.columns[colunas],'Time':matriz.index[linhas],
-                      'Chance nessa posição (%)':matriz.to_numpy()[linhas,colunas]}).sort_values('Posição')
-    st.dataframe(proj,hide_index=True,width='stretch')
+@st.cache_resource(ttl=300)
+def jogos_reais():
+    try:
+        return carregar_jogos_reais(ARTEFATOS)
+    except Exception:
+        return None
+
+REAL,IA='✅ Real','🤖 Previsão IA'
+
+def pintar_tipo(linha):
+    return ['background-color: rgba(46,111,186,.10)' if linha['Tipo']==IA else '' for _ in linha]
+
 with confrontos:
-    st.subheader('Previsões dos jogos restantes')
-    st.caption('Usam o estado real atual, sem atualizar times entre estes confrontos. Datas da API podem mudar, especialmente em partidas adiadas.')
-    if jogos.empty:
-        st.info('Não há jogos restantes nesta execução.')
+    st.subheader('Jogos da temporada')
+    todos_reais=jogos_reais()
+    temporadas=set(historico['temporada'].astype(int))
+    if todos_reais is not None:
+        temporadas|=set(todos_reais['ano_campeonato'].dropna().astype(int))
+    temporadas=sorted(temporadas,reverse=True)
+    ano=st.selectbox('Temporada',temporadas,index=temporadas.index(int(registro['temporada'])))
+    reais=(todos_reais.loc[todos_reais['ano_campeonato'].eq(ano)] if todos_reais is not None else pd.DataFrame())
+    if ano==int(registro['temporada']):
+        previstos,origem=jogos,execucao_id
     else:
-        filtros=st.columns(2)
-        clube=filtros[0].selectbox('Filtrar time',['Todos']+sorted(real['time'].tolist()))
-        rodada=filtros[1].selectbox('Filtrar rodada',['Todas']+sorted(jogos['rodada'].dropna().astype(int).unique().tolist()))
-        vista=jogos.copy()
+        ids=historico.loc[historico['temporada'].astype(int).eq(ano),'id']
+        previstos,origem=pd.DataFrame(),None
+        if len(ids):
+            origem=int(ids.max())
+            previstos=consultar(origem)[1]['probabilidades_jogos'].drop(columns=['id','execucao_id'])
+    if reais.empty and previstos.empty:
+        situacao='Sem dados'
+    elif reais.empty:
+        situacao='Não começou'
+    elif previstos.empty:
+        situacao='Finalizada'
+    else:
+        situacao='Em andamento'
+    c1,c2,c3=st.columns(3)
+    c1.metric('Situação',situacao)
+    c2.metric('Jogos reais',len(reais))
+    c3.metric('Previsões da IA',len(previstos))
+    st.caption(f'{REAL}: resultado que aconteceu, vindo do CSV histórico ou da API.  \n'
+               f'{IA}: chances calculadas pelo modelo do projeto (regressão logística + Monte Carlo)'
+               + (f', execução {origem}' if origem else '') + '. Não é resultado, é estimativa.')
+    if todos_reais is None:
+        st.caption('Os resultados reais aparecem aqui depois de atualizar os dados históricos no fim da página.')
+    linhas_reais=pd.DataFrame({'Tipo':REAL,'rodada':reais.get('rodada'),'data_jogo':reais.get('data'),
+        'mandante':reais.get('time_mandante'),'visitante':reais.get('time_visitante'),
+        'Placar':[f'{int(m)} x {int(v)}' for m,v in zip(reais.get('gols_mandante',[]),reais.get('gols_visitante',[]))]})
+    linhas_ia=(previstos.assign(Tipo=IA,Placar='—') if not previstos.empty else pd.DataFrame())
+    vista=pd.concat([linhas_reais,linhas_ia],ignore_index=True)
+    if not vista.empty:
+        vista['data_jogo']=pd.to_datetime(vista['data_jogo'],errors='coerce')
+    if vista.empty:
+        st.info('Ainda não há jogos nem previsões para esta temporada.')
+    else:
+        times=sorted(set(vista['mandante'].dropna())|set(vista['visitante'].dropna()))
+        filtros=st.columns(3)
+        clube=filtros[0].selectbox('Filtrar time',['Todos']+times)
+        rodada=filtros[1].selectbox('Filtrar rodada',['Todas']+sorted(vista['rodada'].dropna().astype(int).unique().tolist()))
+        tipo=filtros[2].selectbox('Mostrar',['Tudo','Só reais','Só previsões da IA'])
         if clube!='Todos':vista=vista.loc[vista['mandante'].eq(clube)|vista['visitante'].eq(clube)]
         if rodada!='Todas':vista=vista.loc[vista['rodada'].eq(rodada)]
-        vista=vista.sort_values(['rodada','data_jogo'])
-        if vista.empty:
-            st.info('Nenhum jogo com esses filtros.')
-        else:
-            grafico=vista.head(20).assign(Jogo=lambda d: d['mandante']+' x '+d['visitante'])
+        if tipo=='Só reais':vista=vista.loc[vista['Tipo'].eq(REAL)]
+        if tipo=='Só previsões da IA':vista=vista.loc[vista['Tipo'].eq(IA)]
+        vista=vista.sort_values(['rodada','data_jogo'],na_position='last')
+        previsao_vista=vista.loc[vista['Tipo'].eq(IA)]
+        if not previsao_vista.empty:
+            st.markdown(f'**{IA}: chances de cada jogo restante**')
+            grafico=previsao_vista.head(20).assign(Jogo=lambda d: d['mandante']+' x '+d['visitante'])
             grafico=grafico.melt(id_vars=['Jogo'],value_vars=['prob_h','prob_d','prob_a'],var_name='Resultado',value_name='Chance')
             grafico['Resultado']=grafico['Resultado'].map({'prob_h':'Mandante','prob_d':'Empate','prob_a':'Visitante'})
             st.altair_chart(alt.Chart(grafico).mark_bar().encode(
@@ -250,70 +391,19 @@ with confrontos:
                                 legend=alt.Legend(orient='top',title=None)),
                 order=alt.Order('Resultado:N',sort='descending'),
                 tooltip=['Jogo','Resultado',alt.Tooltip('Chance:Q',format='.1f')]).properties(height=28*grafico['Jogo'].nunique()+40),width='stretch')
-            if len(vista)>20: st.caption('O gráfico mostra os 20 primeiros jogos; a tabela mostra todos.')
-        st.dataframe(vista,hide_index=True,width='stretch',column_config={
-            'id_api':None,'rodada':'Rodada','data_jogo':st.column_config.DatetimeColumn('Data',format='DD/MM/YYYY'),
+            if len(previsao_vista)>20: st.caption('O gráfico mostra as 20 primeiras previsões; a tabela mostra todas.')
+        colunas=[c for c in ['Tipo','rodada','data_jogo','mandante','Placar','visitante','prob_h','prob_d','prob_a',
+                             'odd_justa_h','odd_justa_d','odd_justa_a'] if c in vista]
+        st.dataframe(vista[colunas].style.apply(pintar_tipo,axis=1),hide_index=True,width='stretch',column_config={
+            'rodada':'Rodada','data_jogo':st.column_config.DatetimeColumn('Data',format='DD/MM/YYYY'),
             'mandante':'Mandante','visitante':'Visitante',
-            'prob_h':st.column_config.ProgressColumn('Mandante (%)',format='%.1f',min_value=0,max_value=100),
-            'prob_d':st.column_config.ProgressColumn('Empate (%)',format='%.1f',min_value=0,max_value=100),
-            'prob_a':st.column_config.ProgressColumn('Visitante (%)',format='%.1f',min_value=0,max_value=100),
+            'prob_h':st.column_config.ProgressColumn('IA: mandante (%)',format='%.1f',min_value=0,max_value=100),
+            'prob_d':st.column_config.ProgressColumn('IA: empate (%)',format='%.1f',min_value=0,max_value=100),
+            'prob_a':st.column_config.ProgressColumn('IA: visitante (%)',format='%.1f',min_value=0,max_value=100),
             'odd_justa_h':st.column_config.NumberColumn('Odd justa M',format='%.2f'),
             'odd_justa_d':st.column_config.NumberColumn('Odd justa E',format='%.2f'),
             'odd_justa_a':st.column_config.NumberColumn('Odd justa V',format='%.2f')})
-        baixar(vista,'jogos_'+str(execucao_id))
-@st.cache_resource(ttl=300)
-def extras_pipeline(temporada):
-    """Elo, médias e jogos do último pipeline (artifacts/dados.joblib), se existir e for da mesma temporada."""
-    try:
-        return carregar_extras(ARTEFATOS,temporada)
-    except Exception:
-        return None
-
-def chave_api():
-    try:
-        return st.secrets.get('ANTHROPIC_API_KEY')
-    except Exception:  # sem arquivo secrets.toml
-        return None
-
-with pergunte:
-    st.subheader('Pergunte à IA')
-    dados=DadosBrasileirao(real,resumo,posicoes,jogos,
-                           {**meta,'temporada':int(registro['temporada']),'num_simulacoes':int(registro['num_simulacoes'])},
-                           extras=extras_pipeline(int(registro['temporada'])))
-    chave=chave_api()
-    if tem_chave(chave):
-        st.caption('O agente usa o Claude e só consulta os resultados desta execução. Ele não treina nem simula nada.')
-    else:
-        st.info('Modo simples: sem ANTHROPIC_API_KEY no .env, respondo só perguntas comuns, sem IA. Veja o .env.example.')
-    with st.expander('Exemplos de perguntas'):
-        st.markdown(AJUDA)
-    conversa=st.session_state.setdefault('conversa',{}).setdefault(execucao_id,[])
-    if conversa and st.button('Limpar conversa'):
-        conversa.clear()
-    caixa=st.container()
-    pergunta=st.chat_input('Ex.: quem ganha Flamengo x Palmeiras?')
-    if pergunta:
-        conversa.append({'role':'user','content':pergunta})
-        with caixa, st.spinner('Consultando os resultados...'):
-            anteriores=[{'role':m['role'],'content':m['content']} for m in conversa[:-1]][-10:]
-            resposta=responder(pergunta,dados,anteriores,chave=chave)
-        conversa.append({'role':'assistant','content':resposta.texto,
-                         'passos':[(p.ferramenta,p.argumentos,p.ok) for p in resposta.passos],'via_ia':resposta.via_ia})
-        if resposta.pede_atualizacao:
-            st.session_state['pedido_atualizacao']=resposta.pede_atualizacao
-            st.rerun()
-    with caixa:
-        for m in conversa:
-            with st.chat_message(m['role']):
-                st.markdown(m['content'])
-                if m['role']=='assistant' and m.get('passos'):
-                    for grafico in graficos_para(m['passos'],dados):
-                        st.altair_chart(grafico,width='stretch')
-                if m.get('passos'):
-                    with st.expander(('O que o agente consultou' if m.get('via_ia') else 'O que o modo simples consultou')):
-                        for nome,args,ok in m['passos']:
-                            st.markdown(f"- `{nome}({', '.join(f'{k}={v!r}' for k,v in args.items())})`" + ('' if ok else ' (não encontrou)'))
-
+        baixar(vista[colunas],'jogos_'+str(ano))
 with metodo:
     st.markdown('''**Modelo:** regressão logística B, 27 features; EWM com span=5; Elo com K=18 e regressão sazonal de 0,75.
 
@@ -321,12 +411,13 @@ with metodo:
 
 **Publicação:** os resultados são gravados juntos. Repetir a mesma publicação reutiliza seu ID, sem duplicação.
 
-**Atualização:** execute `atualizar_resultados.cmd` na pasta do projeto. Depois clique em **Recarregar resultados**. Abrir o painel não executa o Monte Carlo.
+**Atualização:** no fim da página, **Atualizar dados históricos** busca os jogos já realizados e recalcula features; **Gerar nova previsão** treina, simula e publica. O `atualizar_resultados.cmd` faz as duas coisas. Abrir o painel não executa o Monte Carlo.
 
 **Odds justas:** 1 dividido pela probabilidade, sem margem.
 
-**Pergunte à IA:** o agente entende a pergunta, acha os times (inclusive por apelido) e consulta só os resultados publicados e o último estado do pipeline (Elo, médias e jogos da temporada). Os gráficos da resposta usam esses mesmos números. Ele não altera o modelo, o treino nem os dados.''')
+**Converse com a IA:** a barra no rodapé da página fala com um agente que entende a pergunta, acha os times (inclusive por apelido) e consulta só os resultados publicados e o último estado do pipeline (Elo, médias e jogos da temporada). Os gráficos da resposta usam esses mesmos números. Ele não altera o modelo, o treino nem os dados.''')
     st.write('Seed:',meta.get('seed'))
     st.write('Calculado em (UTC):',meta.get('gerado_em'))
     st.caption('A métrica de validação não foi recalculada nesta publicação. Fica vazia em vez de reutilizar um resultado antigo.')
 
+secao_atualizar()
