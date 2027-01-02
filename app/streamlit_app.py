@@ -11,6 +11,8 @@ from src.data.persistencia import listar_execucoes, ler_resultados
 from src.agente.dados import DadosBrasileirao, carregar_extras, carregar_jogos_reais, pct
 from src.agente.graficos import graficos_para
 from src.config import ARTEFATOS
+from src.simulation.pre_temporada import ALPHA_ELO
+REDUCAO_ELO=round((1-ALPHA_ELO)*100)
 from src.agente.agente import responder, tem_chave, AJUDA
 from src.agente.atualizacao import NOMES, rodar_pipeline, verificar_requisitos
 
@@ -96,6 +98,11 @@ def secao_atualizar():
             st.caption('Treina o modelo com os dados históricos processados, simula 1.000 temporadas e publica no banco.')
             if st.button(NOMES['previsao'],width='stretch'):
                 st.session_state['pedido_atualizacao']=pedido={'temporada':int(temporada),'acao':'previsao'}
+            st.caption('Temporada que ainda não começou? Use a pré-temporada: parte da tabela zerada, com médias e Elo '
+                       f'do fim da temporada anterior (Elo puxado {REDUCAO_ELO}% de volta para a média). Se o calendário '
+                       'ainda não saiu na API, crie src/data/times_<ano>.txt com os 20 times.')
+            if st.button(NOMES['pre_temporada'],width='stretch'):
+                st.session_state['pedido_atualizacao']=pedido={'temporada':int(temporada),'acao':'pre_temporada'}
         if pedido:
             confirmar_pedido(pedido)
 
@@ -162,6 +169,11 @@ if real.empty or resumo.empty or posicoes.empty:
     st.error('Execução incompleta. Publique novamente pelo pipeline.')
     st.stop()
 st.caption(f"Temporada {int(registro['temporada'])} · execução {execucao_id} · última partida na base: {meta.get('ultima_partida') or 'não informada'}")
+pre_temporada=any('pré-temporada' in str(a) for a in meta.get('avisos') or [])
+if pre_temporada:
+    st.info(f"**Previsão de pré-temporada {int(registro['temporada'])}.** A temporada ainda não começou: "
+            'tudo aqui é previsão da IA, feita a partir do fim da temporada anterior, com o Elo puxado '
+            f'{REDUCAO_ELO}% de volta para a média. A tabela atual está zerada.')
 for aviso in meta.get('avisos') or []:
     st.warning(aviso)
 a,b,c,d=st.columns(4)
@@ -251,6 +263,9 @@ with tabela_tab:
     baixar(real,'classificacao_'+str(execucao_id))
 with previsao:
     st.subheader(f"Como o modelo vê o fim da temporada {int(registro['temporada'])}")
+    if pre_temporada:
+        st.caption('🔮 Pré-temporada: nenhum jogo foi disputado ainda. Ponto de partida: médias e Elo do fim da '
+                   f'temporada anterior, com o Elo puxado {REDUCAO_ELO}% de volta para a média.')
     st.caption(f"{int(registro['num_simulacoes'])} temporadas simuladas a partir da tabela real, jogo a jogo, "
                'com a regressão logística e o Monte Carlo do projeto. Percentuais de 0 a 100.')
     matriz=posicoes.pivot(index='time',columns='posicao',values='probabilidade').sort_index(axis=1)

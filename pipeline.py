@@ -1,4 +1,4 @@
-"""Etapas independentes: atualizar, treinar, simular, salvar e preparar-banco."""
+"""Etapas independentes: atualizar, pre-temporada, treinar, simular, salvar e preparar-banco."""
 import argparse
 from datetime import datetime, timezone
 from pathlib import Path
@@ -27,6 +27,42 @@ def atualizar(csv, temporada, pasta=ARTEFATOS):
     dados['assinatura'] = assinatura(dados)
     salvar('dados', dados, pasta)
     print(f'Dados prontos: {len(df_completo)} jogos históricos, {len(df_jogos_restantes)} restantes.', flush=True)
+    return dados
+
+
+def pre_temporada(csv, temporada, pasta=ARTEFATOS, buscar=None, pasta_dados=None):
+    """Prepara uma temporada que ainda não começou, a partir do fim da anterior.
+
+    Usa as mesmas etapas de dados da temporada anterior e só troca o ponto de partida
+    (veja src/simulation/pre_temporada.py). Depois disso, treinar e simular funcionam igual.
+    """
+    from src.data.preparar_dados import atualizar_dados
+    from src.features.build_features import construir_features
+    from src.simulation.estados import preparar_estados
+    from src.simulation.pre_temporada import montar_pre_temporada, obter_calendario
+    anterior = temporada - 1
+    kwargs = {'buscar': buscar} if buscar else {}
+    df_completo, restantes = atualizar_dados(csv, anterior, **kwargs)
+    if not restantes.empty:
+        raise ValueError(f'A temporada {anterior} ainda tem {len(restantes)} jogos. Espere ela acabar.')
+    df_times_completo, df_modelo_atual = construir_features(df_completo)
+    tabela_ant, estado_ant, mando_ant = preparar_estados(df_completo, df_times_completo, anterior)
+    calendario, origem = obter_calendario(temporada, buscar, pasta_dados)
+    times = sorted(set(calendario['time_mandante']) | set(calendario['time_visitante']))
+    estado_tabela, estado_inicial, estado_mando, avisos = montar_pre_temporada(
+        times, tabela_ant, estado_ant, mando_ant, temporada)
+    if origem == 'lista':
+        avisos.append('O calendário ainda não saiu na API: os jogos foram montados em turno e returno a partir da '
+                      'lista de times, com datas fictícias. A ordem real pode mudar as projeções.')
+    df_completo.attrs['avisos'] = list(df_completo.attrs.get('avisos', [])) + avisos
+    dados = dict(temporada=temporada, df_completo=df_completo, df_jogos_restantes=calendario,
+                 df_modelo_atual=df_modelo_atual, estado_tabela=estado_tabela, estado_inicial=estado_inicial,
+                 estado_ewm_mando_atual=estado_mando, pre_temporada=True)
+    dados['assinatura'] = assinatura(dados)
+    salvar('dados', dados, pasta)
+    for aviso in avisos:
+        print(aviso, flush=True)
+    print(f'Pré-temporada {temporada} pronta: {len(times)} times e {len(calendario)} jogos ({origem}).', flush=True)
     return dados
 
 
@@ -109,7 +145,7 @@ def simular(n_simulacoes=1000, seed=42, pasta=ARTEFATOS):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('etapa', choices=['atualizar', 'treinar', 'simular', 'salvar', 'preparar-banco', 'completo'])
+    parser.add_argument('etapa', choices=['atualizar', 'pre-temporada', 'treinar', 'simular', 'salvar', 'preparar-banco', 'completo'])
     parser.add_argument('--csv', type=Path, default=RAIZ / 'src/data/brasileirao_historico.csv')
     parser.add_argument('--temporada', type=int, default=2026)
     parser.add_argument('--simulacoes', type=int, default=1000)
@@ -125,6 +161,8 @@ def main():
         print('Execução publicada:', salvar_resultados(resultado))
     elif args.etapa == 'atualizar':
         atualizar(args.csv, args.temporada)
+    elif args.etapa == 'pre-temporada':
+        pre_temporada(args.csv, args.temporada)
     elif args.etapa == 'treinar':
         treinar()
     elif args.etapa == 'simular':

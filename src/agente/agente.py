@@ -168,7 +168,8 @@ def criar_ferramentas(dados: DadosBrasileirao, passos: list[Passo]):
 
         Args:
             temporada: Ano do campeonato (ex.: 2027). Use 0 para a temporada da execução atual.
-            acao: "historico" (buscar jogos já realizados na API e tratar), "previsao" (treinar, simular e publicar) ou "completo" (os dois).
+            acao: "historico" (buscar jogos já realizados na API e tratar), "previsao" (treinar, simular e publicar),
+                "completo" (os dois) ou "pre_temporada" (prever uma temporada que ainda não começou, a partir do fim da anterior).
         """
         return registrar('pedir_atualizacao', {'temporada': temporada, 'acao': acao},
                          lambda: pedido_de_atualizacao(dados, temporada or None, acao))
@@ -280,9 +281,11 @@ def responder_offline(pergunta: str, dados: DadosBrasileirao) -> RespostaAgente:
         return f'**{titulo}** (segundo o modelo)\n' + '\n'.join(linhas)
 
     if re.search(r'\batualiz(a|ar|e|em)\b', texto) or any(p in texto for p in ('rodar de novo', 'roda de novo', 'rodar o programa', 'dados novos',
-                                'nova previsao', 'gerar previsao', 'gera a previsao', 'simular de novo')):
+                                'nova previsao', 'gerar previsao', 'gera a previsao', 'simular de novo',
+                                'pre temporada')):
         ano = next((int(a) for a in texto.split() if a.isdigit() and len(a) == 4), None)
-        acao = ('previsao' if 'previs' in texto or 'simul' in texto
+        acao = ('pre_temporada' if 'pre temporada' in texto or 'nao comecou' in texto
+                else 'previsao' if 'previs' in texto or 'simul' in texto
                 else 'historico' if 'historic' in texto else 'completo')
         passos.append(Passo('pedir_atualizacao', {'temporada': ano or 0, 'acao': acao}))
         pedido = pedido_de_atualizacao(dados, ano, acao)
