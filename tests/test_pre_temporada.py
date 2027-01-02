@@ -122,3 +122,67 @@ class PainelPreTemporadaTests(unittest.TestCase):
             next(b for b in app.button if b.label == 'Confirmar e rodar').click().run()
             self.assertEqual(rodar.call_args.args[2], 'pre_temporada')
             self.assertFalse(app.exception)
+
+
+class FluxoPreTemporadaTests(unittest.TestCase):
+    """Bug: pedir a previsão de 2027 mostrava a de 2026 (a pré-temporada falhava sem aviso claro)."""
+
+    def test_api_com_temporada_anterior_nao_conta_como_calendario(self):
+        antigos = jogos(2026)  # a API pode devolver 2026 quando 2027 ainda não saiu
+        with tempfile.TemporaryDirectory() as pasta:
+            with self.assertRaisesRegex(ValueError, 'ainda só tem jogos de 2026.*times_2027.txt'):
+                obter_calendario(2027, lambda ano: antigos, pasta)
+            (Path(pasta) / 'times_2027.txt').write_text('A\nB\nC\nD\n', encoding='utf-8')
+            _, origem = obter_calendario(2027, lambda ano: antigos, pasta)
+            self.assertEqual(origem, 'lista')
+
+    def test_lista_de_times_e_motivo_da_falha(self):
+        from unittest.mock import patch
+        from src.agente import atualizacao
+        with tempfile.TemporaryDirectory() as pasta:
+            (Path(pasta) / 'src/data').mkdir(parents=True)
+            with patch.object(atualizacao, 'RAIZ', Path(pasta)):
+                self.assertEqual(atualizacao.ler_times(2027), [])
+                with self.assertRaisesRegex(ValueError, 'número par'):
+                    atualizacao.salvar_times(2027, 'A\nB\nC')
+                with self.assertRaisesRegex(ValueError, 'repetidos: A'):
+                    atualizacao.salvar_times(2027, 'A\nA')
+                atualizacao.salvar_times(2027, 'A\n# comentário\nB\n\nC\nD\n')
+                self.assertEqual(atualizacao.ler_times(2027), ['A', 'B', 'C', 'D'])
+        saida = 'Traceback (most recent call last):\n  ...\nValueError: O calendário de 2027 ainda não está disponível.\n'
+        self.assertEqual(atualizacao.explicar_falha(saida), 'O calendário de 2027 ainda não está disponível.')
+        self.assertIn('FOOTBALL_DATA_KEY', atualizacao.explicar_falha('requests.exceptions.HTTPError: 403 Client Error'))
+
+    def test_painel_sugere_a_proxima_temporada_e_mostra_o_motivo(self):
+        from unittest.mock import patch
+        import streamlit as st
+        from streamlit.testing.v1 import AppTest
+        from tests.test_app import APP, fixture
+        st.cache_data.clear()
+        hist, tabelas = fixture()
+        tabelas['probabilidades_jogos'] = tabelas['probabilidades_jogos'].iloc[0:0]  # 2026 já acabou
+        erro = 'ValueError: O calendário de 2027 ainda não está disponível. Crie o arquivo src/data/times_2027.txt.'
+        with tempfile.TemporaryDirectory() as pasta, \
+             patch('src.agente.atualizacao.RAIZ', Path(pasta)), \
+             patch('src.data.persistencia.listar_execucoes', return_value=hist), \
+             patch('src.data.persistencia.ler_resultados', return_value=(2, tabelas)), \
+             patch.dict('os.environ', {'FOOTBALL_DATA_KEY': 'x', 'DATABASE_URL': 'sqlite://', 'BRASILEIRAO_IA_PROVEDOR': 'simples'}), \
+             patch('src.agente.atualizacao.rodar_pipeline', return_value=(False, erro)) as rodar:
+            (Path(pasta) / 'src/data').mkdir(parents=True)
+            (Path(pasta) / 'src/data/brasileirao_historico.csv').write_text('', encoding='utf-8')
+            app = AppTest.from_file(str(APP), default_timeout=20).run()
+            self.assertIn('A temporada 2026 já terminou', ' '.join(i.value for i in app.info))
+            self.assertEqual(next(n for n in app.number_input if n.label == 'Temporada nova').value, 2027)
+            # sem a lista, o painel já abre o editor com os times que ficaram
+            self.assertIn('Adicione os 4 promovidos', app.text_area[0].value)
+            next(b for b in app.button if b.label == 'Prever temporada que não começou').click().run()
+            self.assertIn('temporada 2027?', ' '.join(m.value for m in app.markdown))
+            next(b for b in app.button if b.label == 'Confirmar e rodar').click().run()
+            self.assertEqual((rodar.call_args.args[0], rodar.call_args.args[2]), (2027, 'pre_temporada'))
+            avisos = ' '.join(w.value for w in app.warning)
+            self.assertIn('O calendário de 2027 ainda não está disponível', avisos)
+            self.assertIn('continua mostrando a execução anterior', ' '.join(e.value for e in app.error))
+            app.text_area[0].set_value('\n'.join(f'T{i}' for i in range(20))).run()
+            next(b for b in app.button if b.label == 'Salvar lista de 2027').click().run()
+            self.assertEqual(len((Path(pasta) / 'src/data/times_2027.txt').read_text(encoding='utf-8').splitlines()), 21)
+            self.assertFalse(app.exception)
